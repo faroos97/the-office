@@ -407,7 +407,7 @@ function entWide(){
  L.forEach(function(d,i){var x=P[i][0],y=P[i][1],r=28,n=d.wait.length,on=cur===d.id,side=Math.abs(y-cy)<60,up=y<cy;
   ax+='<path class="ax'+(on?" on":"")+'" d="'+taper(x,y,x,side?cy:y+(up?130:-130),cx,cy,on?22:17,on?7:3.5)+'"/>';
   var wk=d.agents.filter(function(a){return a.status==="travaille";}).length,
-  E=[[-1,-1,"chef",d.to_create?"Chef à créer":"Chef au repos",d.to_create?"ce rôle n'existe pas encore":"démarre au besoin"],
+  E=[[-1,-1,"chef",d.to_create?"Chef à créer":"Chef au repos",d.to_create?"rôle jamais créé":"démarre au besoin"],
    [1,-1,"agents",!D.board?"Agents inconnus":d.agents.length?pl(d.agents.length,"agent ouvert","agents ouverts"):"Agents au repos",!D.board?"":d.agents.length?(wk?wk+" au travail":"au repos"):d.closed.length?pl(d.closed.length,"fermé"):"démarrent au besoin"],
    [-1,1,"att",n?pl(n,"chose")+" à régler":"Rien n'attend",n?kinds(d.wait):""],
    [1,1,"prs",d.prs.length?d.prs.length+" PR":"Aucune PR",""]];
