@@ -23,7 +23,8 @@ class CardActivity : Screen() {
     private val clock = Handler(Looper.getMainLooper())
     private var card: Card? = null
     private var fresh = false                    // the card on screen is what the PC has now
-    private var busy = false                     // from the tap to the PC's reply
+    private var stage = ""                       // what happens between the tap and the PC's reply
+    private val busy get() = stage.isNotEmpty()
     private var offline = ""
     private var trouble = ""
     private var field: EditText? = null
@@ -88,7 +89,7 @@ class CardActivity : Screen() {
     private fun draw() {
         val c = card
         val p = brain.pending(num)
-        val now = listOf(c, p, fresh, busy, offline, trouble)
+        val now = listOf(c, p, fresh, stage, offline, trouble)
         if (now == shown) return                 // the keyboard stays where it is
         shown = now
         val typed = field?.text?.toString() ?: brain.draft(num)
@@ -107,7 +108,7 @@ class CardActivity : Screen() {
         if (c.detail.isNotEmpty()) text(c.detail).apply { setTextIsSelectable(true) }.into(page, 10)
         for (r in c.refs) ref(r)
         if (offline.isNotEmpty()) notice(R.drawable.box_bad, "PC injoignable", "$offline Cette fiche date de la dernière lecture.")
-        if (busy) notice(R.drawable.box_ask, "Envoi au PC…", "Pas encore confirmé.") else status(c, p)
+        if (busy) notice(R.drawable.box_ask, stage, if (stage == SENDING) "Pas encore confirmé." else "Rien n'est encore envoyé.") else status(c, p)
         if (trouble.isNotEmpty()) text(trouble, 16f, 700, R.color.bad).into(page, 14)
         if (!busy && !c.closed && c.send?.going != true) form(c, typed, at)
         if (c.said.isNotEmpty()) {
@@ -200,7 +201,7 @@ class CardActivity : Screen() {
         val a = brain.pending(num)?.takeIf { it.same(new) } ?: new
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(page.windowToken, 0)
         brain.draft(num, text)
-        busy = true
+        stage = "Déverrouille pour envoyer"
         trouble = ""
         draw()
         unlock("Répondre à Q$num : ${a.say}", "À ${c.to}, pour : ${c.text}", locked, { done("Rien n'a été envoyé. Ton texte est gardé.") }) { opened ->
@@ -214,6 +215,8 @@ class CardActivity : Screen() {
     }
 
     private fun post(token: String, a: Answer, confirm: String?) {
+        stage = SENDING
+        draw()
         thread {
             brain.keep(a)                        // before it leaves: a lost reply is never a new answer
             val got = brain.send(token, a, confirm)
@@ -232,6 +235,8 @@ class CardActivity : Screen() {
     /** Money, deleting, sending to someone, publishing: the PC wants a second yes on its exact words. */
     private fun sure(token: String, a: Answer, words: String) {
         if (isDestroyed) return
+        stage = "Confirme pour envoyer"
+        draw()
         AlertDialog.Builder(this).setTitle("Sujet sensible")
             .setMessage(words.substringBefore("\n\nOui (Yes)"))
             .setNegativeButton("Ne pas envoyer") { _, _ -> done("Rien n'a été envoyé. Ton texte est gardé.") }
@@ -240,7 +245,7 @@ class CardActivity : Screen() {
     }
 
     private fun done(why: String) {
-        busy = false
+        stage = ""
         fresh = false
         trouble = why
         if (isDestroyed) return
@@ -250,6 +255,7 @@ class CardActivity : Screen() {
     }
 
     companion object {
+        private const val SENDING = "Envoi au PC…"
         private const val LOST = "L'accès pour répondre n'est plus lisible sur ce téléphone. Oublie le PC dans la liste, puis jumelle-le de nouveau."
 
         fun intent(context: Context, num: Int): Intent =

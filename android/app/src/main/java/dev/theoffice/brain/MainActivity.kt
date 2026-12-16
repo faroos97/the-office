@@ -15,6 +15,7 @@ import kotlin.concurrent.thread
 /** Every card in one list, or the pairing form. */
 class MainActivity : Screen() {
     private var reading = false
+    private var listed = false
     private var address = ""
     private var code = ""
     private var trouble = ""
@@ -26,7 +27,7 @@ class MainActivity : Screen() {
 
     override fun onResume() {
         super.onResume()
-        if (brain.paired) read()
+        if (brain.paired) read() else if (listed) draw()       // removed since: nothing stays on screen
     }
 
     private fun read() {
@@ -42,7 +43,8 @@ class MainActivity : Screen() {
 
     private fun draw() {
         page.removeAllViews()
-        if (brain.paired) cards() else pairing()
+        listed = brain.paired
+        if (listed) cards() else pairing()
     }
 
     // -------- the list

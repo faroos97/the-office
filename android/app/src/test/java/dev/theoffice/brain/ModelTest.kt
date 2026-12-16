@@ -74,6 +74,16 @@ class ModelTest {
         assertEquals("Oui. mais demain", a.copy(how = "oui", text = "mais demain").say)
     }
 
+    @Test fun widgetNeverCutsALine() {
+        for (big in listOf(1f, 1.3f, 2f)) for (h in 50..600) {
+            val f = BrainWidget.Companion.Fit(300f, h.toFloat(), big)
+            val used = 60 + (if (f.age) 4 + 16 * big else 0f) + (if (f.rest) 6 + 17 * big else 0f) + f.rows * f.lines * 18f * big
+            assertTrue("$h dp, text x$big", f.rows == 0 || f.lines > 0 && used <= h)
+        }
+        assertEquals(3 to 2, BrainWidget.Companion.Fit(300f, 225f, 1f).let { it.rows to it.lines })
+        assertEquals(1, BrainWidget.Companion.Fit(300f, 104f, 1f).rows)
+    }
+
     @Test fun addresses() {
         assertEquals("pc.exemple.ts.net:8445", Tailnet.address(" https://PC.exemple.ts.net/ \n", ""))
         assertEquals("pc.exemple.ts.net:9000", Tailnet.address("pc.exemple.ts.net:9000", ""))

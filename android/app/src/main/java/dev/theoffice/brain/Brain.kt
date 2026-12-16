@@ -25,7 +25,10 @@ class Brain private constructor(private val app: Context) {
 
     private fun token() = if (paired) vault.get("token") else null
 
-    fun board(): Board? = saved("board")?.let { Board.of(it.getJSONObject("data"), it.getLong("got")) }
+    /** The last cards read. Kept open in memory: every drawing asks for them. */
+    @Volatile private var kept: Board? = null
+
+    fun board(): Board? = kept ?: saved("board")?.let { Board.of(it.getJSONObject("data"), it.getLong("got")) }.also { kept = it }
 
     private fun saved(name: String): JSONObject? = try {
         vault.get(name)?.let(::JSONObject)
@@ -42,6 +45,7 @@ class Brain private constructor(private val app: Context) {
                 is Reply.Ok -> {
                     val now = System.currentTimeMillis() / 1000
                     vault.put("board", JSONObject().put("got", now).put("data", got.data).toString())
+                    kept = Board.of(got.data, now)
                     ""
                 }
                 is Reply.Refused -> if (got.code == 401) return gone() else got.text.ifEmpty { "Le PC a refusé." }
@@ -55,6 +59,7 @@ class Brain private constructor(private val app: Context) {
     /** Removed on the PC: what it had sent does not stay here. */
     private fun gone() {
         vault.clear()
+        kept = null
         prefs.edit().putBoolean("removed", true).commit()
         BrainWidget.draw(app)
     }
@@ -88,6 +93,7 @@ class Brain private constructor(private val app: Context) {
 
     fun forget() {
         vault.clear()
+        kept = null
         RefreshJob.cancel(app)
         BrainWidget.draw(app)
     }
