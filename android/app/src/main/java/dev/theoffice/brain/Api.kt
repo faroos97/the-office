@@ -62,8 +62,8 @@ class Api(private val open: (String) -> HttpURLConnection) {
             val code = c.responseCode
             val data = read(if (code < 400) c.inputStream else c.errorStream)
             when {
-                // Tailscale answers for a widget that is closed: the request stopped there.
-                data == null && code == 502 -> Reply.Silent("Le PC est allumé, mais le widget y est fermé.", false)
+                // Tailscale answers for a widget that is closed, or that closed with the request in hand.
+                data == null && code == 502 -> Reply.Silent("Le PC est allumé, mais le widget y est fermé.", sent)
                 // Java can drop the text of a 401 after a POST. It is a refusal all the same.
                 data == null && code == 401 -> Reply.Refused(401, "", JSONObject())
                 data == null -> Reply.Silent("Cette adresse ne répond pas comme le widget du PC.", sent)

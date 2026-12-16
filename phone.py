@@ -43,6 +43,7 @@ LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"   # nothing that looks like somethin
 AT_ONCE = 8                                   # requests handled together
 KEPT = 200                                    # answers remembered against a double send
 _ID = re.compile(r"[0-9a-fA-F-]{16,64}")
+GONE = "Ce téléphone n'est pas jumelé, ou il a été retiré."
 _GROUPS = ("questions", "blocages", "echeances")
 
 
@@ -52,11 +53,14 @@ def _hash(text):
 
 def seal(item):
     """What the phone shows of a question, in one value. An answer carries it back, and it
-    is refused when any of it has changed."""
+    is refused when any of it has changed. The same words asked again are another question:
+    when it was asked counts and, for an agent, the whole answer it ends."""
     refs = item["refs"]
     refs = json.loads(refs) if isinstance(refs, str) else refs
     return _hash(json.dumps([item["num"], item["kind"], item["text"], item["detail"] or "",
-                             item["due"] or "", [list(r) for r in refs]], ensure_ascii=False))
+                             item["due"] or "", [list(r) for r in refs], item["last_asked"],
+                             item.get("said") if item["origin"] == "agent" else ""],
+                            ensure_ascii=False))
 
 
 def card(x):
@@ -128,20 +132,28 @@ class Phone:
             return {"code": self.code, "host": self.host, "minutes": CODE_TTL // 60}
 
     def remove(self):
-        with self.lock:
-            self.code = None
-            self.device, self.seen = None, 0
-            self.done.clear()
-            try:
-                os.remove(self.path)
-            except FileNotFoundError:
-                pass
-            return True
+        """Nothing more from this phone, its waiting answers included. False when its file
+        stays on the disk: it would be paired again at the next start."""
+        with self.answering:
+            with self.lock:
+                self.code = None
+                self.device, self.seen = None, 0
+                self.done.clear()
+            self.store.withdraw()
+            for gone in (lambda: os.remove(self.path), lambda: open(self.path, "w").close()):
+                try:
+                    gone()
+                    return True
+                except FileNotFoundError:
+                    return True
+                except OSError:
+                    pass
+            return False
 
     def pair(self, code, name):
         """The two tokens, once. None when the code is wrong, used or too old."""
         code = re.sub(r"[^A-Z0-9]", "", str(code).upper())
-        with self.lock:
+        with self.answering, self.lock:
             if not self.code or time.time() > self.until:
                 return None
             if not hmac.compare_digest(code.encode(), self.code.encode()):
@@ -157,6 +169,7 @@ class Phone:
                         "at": int(time.time())})
             self.seen = time.time()
             self.done.clear()
+            self.store.withdraw()                # the phone it replaces
             return {"read": read, "answer": answer}
 
     def allowed(self, token, what):
@@ -195,7 +208,7 @@ class Phone:
         return None
 
     # -------- answering
-    def answer(self, d):
+    def answer(self, d, token):
         """(http status, reply). The same request sent twice counts once."""
         num, how, text = d.get("num"), d.get("how"), d.get("text", "")
         rid, given = d.get("id"), d.get("confirm")
@@ -204,11 +217,21 @@ class Phone:
             return 400, {"text": "Cette réponse n'est pas valide."}
         same = _hash(json.dumps([num, d.get("seal"), how, text]))
         with self.answering:
+            if not self.allowed(token, "answer"):    # removed while the request came in
+                return 401, {"text": GONE}
+            x, boss = self.store._item(num)
             if rid in self.done:
                 was, got = self.done[rid]
-                return (200, got) if was == same else \
-                    (409, {"text": "Cet envoi a déjà servi pour une autre réponse."})
-            x, _ = self.store._item(num)
+                if was != same:
+                    return 409, {"text": "Cet envoi a déjà servi pour une autre réponse."}
+                if x and x["state"] == "open" and self.store.sends.get(num, {}).get("state") \
+                        not in ("waiting", "typing", "sent"):
+                    del self.done[rid]
+                    return 409, {"text": "Cette réponse n'est plus en route sur le PC. Relis la"
+                                         " fiche avant de recommencer."}
+                return 200, got
+            if x and x["origin"] == "agent":
+                x["said"] = self.store.answerable(x, boss)["said"]
             if not x or x["state"] != "open" or not hmac.compare_digest(
                     seal(x).encode(), str(d.get("seal")).encode("utf-8", "replace")):
                 return 409, {"text": "Cette question a changé depuis l'affichage. Relis la"
@@ -223,12 +246,18 @@ class Phone:
                 if asked and given != asked[0]:
                     return 428, {"confirm": asked[0]}
                 return 409, {"text": got["text"]}
+            send = self.store.sends.get(num)
+            if send:
+                send["phone"] = True
             taken = {"text": got["text"], "num": num}
             self.done[rid] = same, taken
             while len(self.done) > KEPT:
                 self.done.popitem(last=False)
-        self.store.refresh()
         self.sent()
+        try:
+            self.store.refresh()
+        except Exception:                        # it is taken all the same: say so
+            pass
         return 200, taken
 
     # -------- the little server
@@ -312,7 +341,7 @@ def _handler(phone):
             kind, _, token = (self.headers.get("Authorization") or "").partition(" ")
             if kind == "Bearer" and phone.allowed(token.strip(), what):
                 return True
-            self.say(401, {"text": "Ce téléphone n'est pas jumelé, ou il a été retiré."})
+            self.say(401, {"text": GONE})
             return False
 
         def do_GET(self):
@@ -348,7 +377,8 @@ def _handler(phone):
             except (ValueError, RecursionError):
                 return self.say(400, {"text": "Illisible."})
             if self.path == "/v1/answer":
-                return self.say(*phone.answer(data))
+                token = self.headers["Authorization"].partition(" ")[2].strip()
+                return self.say(*phone.answer(data, token))
             got = phone.pair(data.get("code"), data.get("name") or "")
             self.say(200 if got else 403, got or {
                 "text": "Ce code n'est pas bon, ou il a expiré. Demande un nouveau code dans"

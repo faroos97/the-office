@@ -174,6 +174,8 @@ class Store:
         self.snapshot, self.rev, self.refreshed = {}, "", 0
         self.starting, self.launched = threading.Lock(), 0
         self.sends, self.replying = {}, threading.Lock()     # answers on their way, by number
+        self.recovering, self.recovered = threading.Lock(), False
+        self.building = threading.Lock()         # one refresh at a time: the last one is right
         self.type = reply.send
         self.entered = {}                        # session -> when its last answer left
         self.refused, self.scopes = {}, None     # (repo, number) -> version GitHub refused
@@ -326,6 +328,11 @@ class Store:
 
     def refresh(self):
         """Build what the page shows. `rev` changes only when something did."""
+        with self.building:
+            self.recover()
+            return self._refresh()
+
+    def _refresh(self):
         now = time.time()
         with brain.connect() as conn:
             items = brain.items(conn, now)
@@ -478,6 +485,7 @@ class Store:
     def _reply(self, num, seen, how, text, confirm):
         def no(why):
             return {"ok": False, "text": why}
+        self.recover()
         x, boss = self._item(num)
         if self.sends.get(num, {}).get("state") in ("waiting", "typing", "sent"):
             return no("Cette réponse est déjà en route.")
@@ -496,7 +504,8 @@ class Store:
         who = self.target(x, boss)
         if not who["sid"]:
             return no("La conversation de l'orchestrateur est inconnue sur ce PC.")
-        if x["origin"] == "agent" and not self.last_answer(who["sid"], seen)[1]:
+        said, now = self.last_answer(who["sid"], seen) if x["origin"] == "agent" else ("", True)
+        if not now:
             return no("Cet agent est passé à autre chose. Rien n'a été envoyé.")
         message = reply.compose(how, x, text, numbered=x["origin"] != "agent")
         if question and reply.risky(seen, text) and not confirm(
@@ -507,9 +516,9 @@ class Store:
         say = ". ".join(p for p in (say, text) if p)
         with brain.connect() as conn:
             brain.set_meta(conn, "brain:draft:%d" % num, text or say)
-        self.sends.pop(num, None)            # a new click goes to the end of the line
+        self.forget(num)                     # a new click goes to the end of the line
         self.sends[num] = dict(who, num=num, seen=seen, how=how, say=say, message=message,
-                               agent=x["origin"] == "agent", state="waiting", note="", at=0)
+                               said=said, agent=x["origin"] == "agent", state="waiting", note="", at=0)
         return {"ok": True, "text": "Réponse prise. Elle part dès que %s est au repos."
                                     % prs.clean(who["to"], 60)}
 
@@ -518,11 +527,42 @@ class Store:
         with self.replying:
             if self.sends.get(num, {}).get("state") not in ("waiting", "failed"):
                 return False
-            self.sends.pop(num)
+            self.forget(num)
             return True
+
+    def withdraw(self):
+        """The phone was removed: its answers that have not left never will."""
+        with self.replying:
+            for num in [n for n, s in self.sends.items()
+                        if s.get("phone") and s["state"] == "waiting"]:
+                self.sends.pop(num)              # never typed: nothing noted in office.db
+
+    # An answer is noted in office.db just before it is typed. A widget that stops before the
+    # receipt looks for it when it opens again, instead of showing the question as untouched.
+    def forget(self, num):
+        self.sends.pop(num, None)
+        self._unnote(num)
+
+    @staticmethod
+    def _unnote(num):
+        with brain.connect() as conn:
+            conn.execute("DELETE FROM meta WHERE key=?", ("brain:typed:%d" % num,))
+
+    def recover(self):
+        with self.recovering:
+            if self.recovered:
+                return
+            with brain.connect() as conn:
+                for r in conn.execute("SELECT m.value, i.state FROM meta m JOIN brain_items i ON"
+                                      " m.key='brain:typed:' || i.num").fetchall():
+                    if r["state"] == "open":
+                        s = json.loads(r["value"])
+                        self.sends.setdefault(s["num"], dict(s, state="sent", note=""))
+            self.recovered = True
 
     def pump(self):
         """Move every answer one step. True when something changed."""
+        self.recover()
         before = [(s["state"], s["note"]) for s in self.sends.values()]
         for s in list(self.sends.values()):
             if s["state"] in ("waiting", "sent"):
@@ -534,6 +574,9 @@ class Store:
                             if s["state"] == "typing":
                                 self._fail(s, "L'envoi s'est interrompu (%s). Regarde sa"
                                               " fenêtre avant de recommencer." % prs.clean(e))
+                            elif s["state"] == "sent" and time.time() - s["at"] > reply.RECEIPT_WAIT:
+                                self._fail(s, "Sa conversation ne se lit plus. Regarde sa fenêtre"
+                                              " avant de recommencer.")
                             else:
                                 s["note"] = "Sa fenêtre ne se lit pas pour le moment."
         return before != [(s["state"], s["note"]) for s in self.sends.values()]
@@ -547,7 +590,7 @@ class Store:
         """Is it still right to send: same open question, same session, at rest."""
         x, _ = self._item(s["num"])
         if not x or x["state"] != "open" or x["text"] != s["seen"] \
-                or s["agent"] and not self.last_answer(s["sid"], s["seen"])[1]:
+                or s["agent"] and self.last_answer(s["sid"], s["seen"]) != (s["said"], True):
             return None
         return find_session(s["sid"], s["title"])
 
@@ -581,7 +624,10 @@ class Store:
         if not path:
             s["note"] = "Sa conversation est introuvable sur ce PC."
             return
-        s.update(state="typing", path=path, offset=os.path.getsize(path), at=time.time())
+        going = dict(s, path=path, offset=os.path.getsize(path), at=time.time())
+        with brain.connect() as conn:
+            brain.set_meta(conn, "brain:typed:%d" % s["num"], json.dumps(going))
+        s.update(going, state="typing")
 
         def still_good():
             now = self._good(s)
@@ -605,13 +651,15 @@ class Store:
                          " efface-le, et ta réponse partira.",
                 "busy": "Je ne reconnais pas l'invite dans sa fenêtre, donc je n'y écris rien."
                         " Ouvre la conversation pour regarder."}.get(got, "Nouvelle vérification."))
+            self._unnote(s["num"])
 
     def _check(self, s):
         if reply.received(s["path"], s["offset"], s["message"]):
             with brain.connect() as conn:
                 brain.close(conn, s["num"], "fait" if s["how"] == "fait" else "reponse",
                             s["say"])
-                conn.execute("DELETE FROM meta WHERE key=?", ("brain:draft:%d" % s["num"],))
+                conn.execute("DELETE FROM meta WHERE key IN (?,?)", (
+                    "brain:draft:%d" % s["num"], "brain:typed:%d" % s["num"]))
             s.update(state="received", note="")
             log("reply Q%d: received" % s["num"])
         elif time.time() - s["at"] > reply.RECEIPT_WAIT:
@@ -891,13 +939,13 @@ class Bridge:
         s = self._app.store
         if s.sends.get(num, {}).get("state") in ("waiting", "typing", "sent"):
             return False
-        s.sends.pop(num, None)
+        s.forget(num)
         note = reply.one_line(note)
         return self._app.write(lambda c: brain.close(
             c, int(num), "retire", "Note jamais envoyée : " + note if note else None))
 
     def reopen(self, num):
-        self._app.store.sends.pop(num, None)
+        self._app.store.forget(num)
         return self._app.write(lambda c: brain.reopen(c, int(num)))
 
     def postpone(self, num, until):

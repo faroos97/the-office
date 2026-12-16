@@ -442,7 +442,7 @@ async function act(d,e){var n=+d.num,r=d.repo,k=+d.n,ok,u=d.until;
  if(d.do==="quit")return api.quit();
  if(d.do==="phone"){sel[view]="phone:";PH=null;draw(true);PH=await api.phone();return draw(true);}
  if(d.do==="phonecode"){if(!e.isTrusted)return;ok=await api.phone_code();PH=Object.assign(await api.phone(),ok||{});return draw(true);}
- if(d.do==="phoneoff"){if(!e.isTrusted)return;await api.phone_remove();PH=await api.phone();draw(true);return say("Ce téléphone ne peut plus rien lire ni envoyer.",true);}
+ if(d.do==="phoneoff"){if(!e.isTrusted)return;ok=await api.phone_remove();PH=await api.phone();draw(true);return say(ok?"Ce téléphone ne peut plus rien lire ni envoyer.":"Retiré, mais phone.json n'a pas pu être effacé. Efface ce fichier avant de rouvrir le widget, sinon le téléphone reviendra.",true);}
  if(d.do==="reload"){say("Lecture de GitHub en cours.",true);return api.reload_prs();}
  if(d.do==="split"||d.do==="join"){split=(await (d.do==="split"?api.separate():api.reunite())).split;if(split)fmt="compact";return draw();}
  if(d.do==="merge"){if(!e.isTrusted||busy)return;busy=r+"#"+k;draw();try{ok=await api.merge(r,k,d.sha);}catch(x){ok={ok:false,text:"La fusion n'a pas pu être demandée."};}busy=false;if(ok.ok)delete errs[r+"#"+k];else errs[r+"#"+k]=ok;await poll();draw();if(ok.ok)say(ok.text,true);return;}

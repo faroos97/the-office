@@ -28,7 +28,10 @@ class Brain private constructor(private val app: Context) {
     /** The last cards read. Kept open in memory: every drawing asks for them. */
     @Volatile private var kept: Board? = null
 
-    fun board(): Board? = kept ?: saved("board")?.let { Board.of(it.getJSONObject("data"), it.getLong("got")) }.also { kept = it }
+    /** Held while the pairing or what came with it changes, never during a request. */
+    private val own = Any()
+
+    fun board(): Board? = kept ?: synchronized(own) { kept ?: saved("board")?.let { Board.of(it.getJSONObject("data"), it.getLong("got")) }.also { kept = it } }
 
     private fun saved(name: String): JSONObject? = try {
         vault.get(name)?.let(::JSONObject)
@@ -44,11 +47,14 @@ class Brain private constructor(private val app: Context) {
             val why = when (val got = api().state(token)) {
                 is Reply.Ok -> {
                     val now = System.currentTimeMillis() / 1000
-                    vault.put("board", JSONObject().put("got", now).put("data", got.data).toString())
-                    kept = Board.of(got.data, now)
+                    synchronized(own) {
+                        if (token() != token) return         // forgotten, or paired again, meanwhile
+                        vault.put("board", JSONObject().put("got", now).put("data", got.data).toString())
+                        kept = Board.of(got.data, now)
+                    }
                     ""
                 }
-                is Reply.Refused -> if (got.code == 401) return gone() else got.text.ifEmpty { "Le PC a refusé." }
+                is Reply.Refused -> if (got.code == 401) return gone(token) else got.text.ifEmpty { "Le PC a refusé." }
                 is Reply.Silent -> got.why
             }
             if (paired) prefs.edit().putString("problem", why).commit()
@@ -57,28 +63,32 @@ class Brain private constructor(private val app: Context) {
     }
 
     /** Removed on the PC: what it had sent does not stay here. */
-    private fun gone() {
-        vault.clear()
-        kept = null
-        prefs.edit().putBoolean("removed", true).commit()
+    private fun gone(used: String) {
+        synchronized(own) {
+            if (token() != used) return                      // a late reply about an older pairing
+            vault.clear()
+            kept = null
+            prefs.edit().putBoolean("removed", true).commit()
+        }
         BrainWidget.draw(app)
     }
 
-    fun card(num: Int): Reply = heard(token()?.let { api().card(it, num) })
+    fun card(num: Int): Reply = heard { api().card(it, num) }
 
-    private fun heard(got: Reply?): Reply {
-        if (got == null) return Reply.Refused(401, GONE, JSONObject())
-        if (got is Reply.Refused && got.code == 401) gone()
-        return got
+    private fun heard(ask: (String) -> Reply): Reply {
+        val used = token() ?: return Reply.Refused(401, GONE, JSONObject())
+        return ask(used).also { if (it is Reply.Refused && it.code == 401) gone(used) }
     }
 
     /** [opened] was opened by the operator just before: the answering token goes in with it. */
     fun pair(to: String, code: String, opened: Cipher): String =
         when (val got = api(to).pair(code, Build.MODEL)) {
             is Reply.Ok -> try {
-                vault.keepAnswer(opened, got.data.getString("answer"))
-                vault.put("token", got.data.getString("read"))
-                prefs.edit().putString("address", to).putBoolean("removed", false).commit()
+                synchronized(own) {
+                    vault.keepAnswer(opened, got.data.getString("answer"))
+                    vault.put("token", got.data.getString("read"))
+                    prefs.edit().putString("address", to).putBoolean("removed", false).commit()
+                }
                 refresh()
                 RefreshJob.plan(app)
                 ""
@@ -92,8 +102,10 @@ class Brain private constructor(private val app: Context) {
         }
 
     fun forget() {
-        vault.clear()
-        kept = null
+        synchronized(own) {
+            vault.clear()
+            kept = null
+        }
         RefreshJob.cancel(app)
         BrainWidget.draw(app)
     }
@@ -111,7 +123,7 @@ class Brain private constructor(private val app: Context) {
         if (paired) vault.put("draft$num", text.ifBlank { null })
     }
 
-    fun send(token: String, a: Answer, confirm: String?): Reply = heard(api().answer(token, a, confirm))
+    fun send(token: String, a: Answer, confirm: String?): Reply = heard { api().answer(token, a, confirm) }
 
     companion object {
         const val GONE = "Ce téléphone a été retiré sur le PC. Jumelle-le de nouveau."

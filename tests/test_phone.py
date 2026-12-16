@@ -284,6 +284,87 @@ class Sending(Phone):
         self.s.refresh()
         self.assertEqual(self.card()["send"]["state"], "failed")
 
+    def test_restart_before_the_receipt_never_types_twice(self):
+        for arrived in (True, False):
+            with self.subTest(arrived=arrived):
+                self.setUp() if not arrived else None
+                rid, seal = str(uuid.uuid4()), self.card()["seal"]
+                self.assertEqual(self.send(id=rid, seal=seal)[0], 200)
+                if not arrived:
+                    self.s.type = lambda *a: self.typed.append(a) or "sent"
+                self.s.pump()
+                self.assertEqual(len(self.typed), 1)
+                s = self.s = self.store(orchestrator={"session_id": "boss"})   # a new widget
+                s.cfg["phone"] = {"host": HOST + ":8445", "port": 0}
+                s.type = self.type
+                self.p = self.open(s)
+                s.refresh()
+                self.assertEqual(self.card()["send"]["state"], "sent")
+                self.assertEqual(self.send(id=rid, seal=seal)[0], 409)
+                s.sends[self.q]["at"] -= 60
+                s.pump()
+                s.refresh()
+                self.assertEqual(self.card()["send"]["state"], "received" if arrived else "failed")
+                s.pump()
+                self.assertEqual(len(self.typed), 1)
+
+    def test_the_same_words_about_something_else(self):
+        seal = self.card()["seal"]
+        self.says("agent", "Tout autre chose.\nÉTAT : QUESTION : " + self.QUESTION)
+        self.s.refresh()
+        self.assertEqual(self.send(seal=seal)[0], 409)
+        self.assertEqual(self.send()[0], 200)
+        self.says("agent", "Encore autre chose.\nÉTAT : QUESTION : " + self.QUESTION)
+        self.s.pump()                                    # it was waiting: not for this one
+        self.assertEqual((self.typed, self.s.sends[self.q]["state"]), ([], "failed"))
+        seal = self.card()["seal"]
+        with brain.connect() as c:
+            c.execute("UPDATE brain_items SET last_asked=last_asked+5 WHERE num=?", (self.q,))
+        self.assertEqual(self.send(seal=seal)[0], 409)
+
+    def test_removed_with_an_answer_waiting_or_coming_in(self):
+        d = {"id": str(uuid.uuid4()), "num": self.q, "how": "oui", "text": "",
+             "seal": self.card()["seal"]}
+        self.assertEqual(self.p.answer(d, self.key)[0], 200)
+        self.p.remove()
+        self.assertEqual(self.s.sends, {})
+        self.assertEqual(self.p.answer(dict(d, id=str(uuid.uuid4())), self.key)[0], 401)
+        self.read, self.key = self.pair()
+        self.send()
+        self.pair()                                      # another phone takes its place
+        self.s.pump()
+        self.assertEqual((self.s.sends, self.typed), ({}, []))
+
+    def test_removing_leaves_the_answers_of_the_window(self):
+        self.assertTrue(self.reply()["ok"])
+        self.p.remove()
+        self.assertEqual(self.s.sends[self.q]["state"], "waiting")
+
+    def test_removed_for_good_when_the_file_resists(self):
+        with mock.patch.object(phone.os, "remove", side_effect=PermissionError):
+            self.assertTrue(self.p.remove())
+        self.assertIsNone(self.open(self.s).device)
+        self.pair()
+        with mock.patch.object(phone.os, "remove", side_effect=PermissionError), \
+                mock.patch("builtins.open", side_effect=PermissionError):
+            self.assertFalse(self.p.remove())
+
+    def test_taken_is_said_even_when_the_page_cannot_be_rebuilt(self):
+        seal = self.card()["seal"]
+        with mock.patch.object(self.s, "_refresh", side_effect=RuntimeError("locked")):
+            self.assertEqual(
+                self.call("POST", "/v1/answer", {"id": str(uuid.uuid4()), "num": self.q,
+                          "how": "oui", "text": "", "seal": seal}, self.key)[0], 200)
+        self.assertEqual(self.s.sends[self.q]["state"], "waiting")
+
+    def test_taken_back_on_the_pc_then_sent_again(self):
+        rid, seal = str(uuid.uuid4()), self.card()["seal"]
+        self.send(id=rid, seal=seal)
+        self.assertTrue(self.s.cancel(self.q))
+        self.assertEqual(self.send(id=rid, seal=seal)[0], 409)
+        self.assertEqual(self.s.sends, {})
+        self.assertEqual(self.send(seal=seal)[0], 200)
+
 
 class Window(unittest.TestCase):
     def test_a_code_needs_the_window(self):
