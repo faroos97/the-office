@@ -56,6 +56,7 @@ PR_EVERY = 120               # seconds between two readings of GitHub
 TURN_WAIT = 15               # seconds a session gets to say it took the last answer
 CONFIRM_MAX = 120            # a confirmation left open longer is refused
 VIEWS = ("moi", "ent")
+NAME = "Local\\TheOfficeSecondBrain"           # one widget per Windows session
 _HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -676,18 +677,25 @@ class Store:
 
 # ---------------------------------------------------------------- Windows
 if sys.platform == "win32":
-    _u, _k = ctypes.windll.user32, ctypes.WinDLL("kernel32", use_last_error=True)
+    # Our own copies: pywebview calls ctypes.windll.user32 its own way, and types declared
+    # there would break it (SetWindowPos with None: the window could not be dragged).
+    _u, _k = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32", use_last_error=True)
     _u.GetAncestor.restype = _u.GetForegroundWindow.restype = wintypes.HWND
     _u.GetAncestor.argtypes = (wintypes.HWND, wintypes.UINT)
     _k.GetConsoleWindow.restype = wintypes.HWND
     _u.MessageBoxW.argtypes = (wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT)
     _u.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND) + (ctypes.c_int,) * 4 \
         + (wintypes.UINT,)
-    _k.CreateMutexW.restype = _k.OpenProcess.restype = wintypes.HANDLE
+    _k.CreateMutexW.restype = _k.CreateEventW.restype = _k.OpenProcess.restype = wintypes.HANDLE
     _k.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
     _k.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
                                               ctypes.POINTER(wintypes.DWORD))
-    _k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    _k.CloseHandle.argtypes = _k.SetEvent.argtypes = (wintypes.HANDLE,)
+    _k.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    _u.MonitorFromPoint.restype = wintypes.HMONITOR
+    _u.MonitorFromPoint.argtypes = (wintypes.POINT, wintypes.DWORD)
+    _u.GetMonitorInfoW.argtypes = (wintypes.HMONITOR, ctypes.c_void_p)
+    _u.GetAsyncKeyState.restype = ctypes.c_short
     _k.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.c_void_p,) * 4
     for _f in (_u.IsIconic, _u.SetForegroundWindow, _u.GetDpiForWindow):
         _f.argtypes = (wintypes.HWND,)
@@ -767,13 +775,21 @@ def show_terminal(pid):
     return None
 
 
-def work_area():
-    r = wintypes.RECT()
-    _u.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0)
-    return r.left, r.top, r.right, r.bottom
+class _Monitor(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("all", wintypes.RECT), ("work", wintypes.RECT),
+                ("flags", wintypes.DWORD)]
 
 
-SIZES = {"fold": (344, 44), "compact": (344, 424), "bar": (430, 0),
+def work_area(corner=None):
+    """The usable part of the screen nearest to a bottom right corner, else of the main one."""
+    at = wintypes.POINT(corner[0] - 1, corner[1] - 1) if corner else wintypes.POINT(0, 0)
+    m = _Monitor(ctypes.sizeof(_Monitor))
+    _u.GetMonitorInfoW(_u.MonitorFromPoint(at, 2 if corner else 1), ctypes.byref(m))
+    return m.work.left, m.work.top, m.work.right, m.work.bottom
+
+
+FORMATS = ("fold", "compact", "bar", "wide")
+SIZES = {"fold": (344, 44), "compact": (344, 460), "bar": (430, 0),
          "moi": (1610, 846), "ent": (1780, 846)}
 
 
@@ -782,8 +798,8 @@ def geometry(fmt, view, corner, area, scale=1.0):
     inside the work area."""
     left, top, right, bottom = area
     w, h = (int(v * scale) for v in SIZES[view if fmt == "wide" else fmt])
-    if fmt == "bar":
-        return right - w, top, w, bottom - top
+    if fmt == "bar":                     # the whole height: only its side can change
+        return max(left, min(corner[0] if corner else right, right) - w), top, w, bottom - top
     w, h = min(w, right - left - 16), min(h, bottom - top - 16)
     x, y = (corner[0] - w, corner[1] - h) if corner else (right - 20 - w, bottom - 16 - h)
     return max(left + 8, min(x, right - 8 - w)), max(top + 8, min(y, bottom - 8 - h)), w, h
@@ -794,7 +810,8 @@ class Pane:
 
     def __init__(self, app, key, view):
         self.app, self.key, self.view, self.fmt = app, key, view, "compact"
-        self.window, self.placed, self.corner = None, None, None
+        self.window, self.placed = None, None
+        self.corners = {}                # the side bar has its own place
 
     @property
     def hwnd(self):
@@ -805,22 +822,42 @@ class Pane:
         _u.GetWindowRect(wintypes.HWND(self.hwnd), ctypes.byref(r))
         return r.left, r.top, r.right - r.left, r.bottom - r.top
 
-    def remember(self):
-        """Keep where the operator dragged the small window."""
+    def _dragged(self):
+        """Note where the operator left the window. True when it has moved."""
+        if not self.placed or _u.IsIconic(self.hwnd):
+            return False
         now = self.rect()
-        if self.placed and now[:2] != self.placed[:2] and self.fmt != "bar" and now[0] > -9999:
-            self.placed, self.corner = now, (now[0] + now[2], now[1] + now[3])
+        if now[:2] == self.placed[:2]:
+            return False
+        self.placed = now
+        self.corners["bar" if self.fmt == "bar" else "free"] = now[0] + now[2], now[1] + now[3]
+        return True
+
+    def settle(self):
+        """After a drag: keep the place, and bring back what hangs out of the screen."""
+        if _u.GetAsyncKeyState(1) < 0 or _u.GetAsyncKeyState(2) < 0:
+            return                       # still in the operator's hand
+        if self._dragged():
+            self.place(self.fmt)
 
     def place(self, fmt):
-        if self.placed:
-            self.remember()
+        self._dragged()
         self.fmt = fmt
+        corner = self.corners.get("bar" if fmt == "bar" else "free")
         scale = _u.GetDpiForWindow(self.hwnd) / 96 or 1
-        x, y, w, h = geometry(fmt, self.view, self.corner, work_area(), scale)
-        # the wide view is an ordinary window: it must not hide the terminal it opens
-        front = wintypes.HWND(-2 if fmt == "wide" else -1)
-        _u.SetWindowPos(self.hwnd, front, x, y, w, h, 0x40)
+        x, y, w, h = geometry(fmt, self.view, corner, work_area(corner), scale)
+        front = wintypes.HWND(-1 if self.app.pinned(fmt) else -2)
+        _u.SetWindowPos(self.hwnd, front, x, y, w, h, 0x50)      # shown, focus left alone
         self.placed = self.rect()
+        self.app.save_places()
+
+    def front(self):
+        """Over every window, pinned or not."""
+        if _u.IsIconic(self.hwnd):
+            _u.ShowWindow(wintypes.HWND(self.hwnd), 9)
+        _u.SetWindowPos(self.hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x53)
+        self.place(self.fmt)
+        _u.SetForegroundWindow(self.hwnd)
 
 
 class Bridge:
@@ -832,19 +869,27 @@ class Bridge:
 
     def hello(self):
         p = self._pane
-        return {"view": p.view, "fmt": p.fmt, "split": self._app.split}
+        return {"view": p.view, "fmt": p.fmt, "split": self._app.split,
+                "pin": self._app.pinned(p.fmt)}
 
     def state(self, rev):
-        self._pane.remember()
+        self._pane.settle()
         s = self._app.store
         with s.lock:
             return {"same": True} if rev == s.rev else {"rev": s.rev, "data": s.snapshot}
 
     def show(self, view, fmt):
-        if view in VIEWS and fmt in ("fold", "compact", "bar", "wide"):
+        if view in VIEWS and fmt in FORMATS:
             if not self._app.split:
                 self._pane.view = view
             self._pane.place(fmt)
+        return self.hello()
+
+    def moved(self):
+        self._pane.settle()
+
+    def pin(self, on):
+        self._app.pin(self._pane.fmt, on)
         return self.hello()
 
     def separate(self):
@@ -924,16 +969,64 @@ class App:
         self.store, self.split, self.panes = store, False, []
         self._wake, self._prs_now, self._stop = threading.Event(), True, False
         self.send_now = threading.Event()
+        self._ended, self._saved = False, None
+        # The small formats stay in front. The large one does not, unless asked: it would
+        # hide the terminal it opens.
+        self.places, self.pins = {}, {"small": True, "wide": False}
+        with contextlib.suppress(Exception):     # unreadable: the usual place
+            with brain.connect() as conn:
+                kept = json.loads(brain.get_meta(conn, "widget:places") or "{}")
+            self.pins.update({k: v for k, v in kept["pins"].items() if k in self.pins
+                              and isinstance(v, bool)})
+            for key, p in kept["panes"].items():
+                self.places[key] = {
+                    "view": p["view"] if p["view"] in VIEWS else "moi",
+                    "fmt": p["fmt"] if p["fmt"] in FORMATS else "compact",
+                    "corners": {k: (int(x), int(y)) for k, (x, y) in p["corners"].items()}}
 
     # -------- windows
+    def pinned(self, fmt):
+        return self.pins["wide" if fmt == "wide" else "small"]
+
+    def pin(self, fmt, on):
+        self.pins["wide" if fmt == "wide" else "small"] = bool(on)
+        for p in list(self.panes):
+            p.place(p.fmt)
+
+    def save_places(self):
+        for p in self.panes:
+            if p.placed:
+                self.places[p.key] = {"view": p.view, "fmt": p.fmt, "corners": dict(p.corners)}
+        now = json.dumps({"pins": self.pins, "panes": self.places})
+        if now != self._saved:
+            def write():
+                with brain.connect() as conn:
+                    brain.set_meta(conn, "widget:places", now)
+                self._saved = now
+            self._try(write)
+
+    def front(self):
+        for p in list(self.panes):
+            self._try(p.front)
+
+    def _listen(self, event):
+        """Opening the widget a second time brings this one to the front."""
+        while _k.WaitForSingleObject(event, 0xFFFFFFFF) == 0 and not self._stop:
+            log("opened again: brought to the front")
+            self.front()
+
     def _open(self, key, view):
         import webview
-        pane = Pane(self, key, view)
+        pane, kept = Pane(self, key, view), self.places.get(key)
+        if kept:
+            pane.corners = dict(kept["corners"])
+            if key == "main" and (kept["fmt"], view) != ("bar", "ent"):
+                pane.fmt = kept["fmt"]
         with open(PAGE, encoding="utf-8") as f:
             page = f.read().replace("@@NONCE@@", secrets.token_hex(16))
         pane.window = webview.create_window(
             "Second brain" if view == "moi" else "Second brain, entreprise", html=page,
-            js_api=Bridge(pane), frameless=True, easy_drag=False, on_top=True, shadow=True,
+            js_api=Bridge(pane), frameless=True, easy_drag=False, on_top=False, shadow=True,
             width=336, height=435, min_size=(200, 40), background_color="#F3F4F0", text_select=True)
         pane.window.events.shown += lambda: self._shown(pane)
         pane.window.events.closed += lambda: self._closed(pane)
@@ -941,14 +1034,27 @@ class App:
         return pane
 
     def _shown(self, pane):
-        if self.split and pane.key == "second":        # beside the first one
+        if pane.key == "second" and not pane.corners:  # beside the first one
             x, y, w, h = self.panes[0].rect()
-            pane.corner = (x - 12, y + h)
-        pane.place("compact")
+            pane.corners["free"] = (x - 12, y + h)
+        pane.place(pane.fmt)
+        pane.window.native.FormClosing += lambda _, e: self._closing(str(e.CloseReason))
+
+    def _closing(self, reason):
+        for p in self.panes:
+            self._try(p._dragged)
+        self.save_places()
+        if len(self.panes) < 2:
+            self.ended({"WindowsShutDown": "Windows is closing the session",
+                        "TaskManagerClosing": "closed from the task manager",
+                        "UserClosing": "window closed (Alt+F4 or the taskbar)"}.get(reason, reason))
 
     def _closed(self, pane):
         if pane in self.panes:
             self.panes.remove(pane)
+        if len(self.panes) == 1 and self.panes[0].key != "main":
+            self.panes[0].key = "main"                 # the one that opens next time
+            self.save_places()
         if not self.panes:
             self._stop = True
             self._wake.set()
@@ -968,6 +1074,10 @@ class App:
         return {"split": False}
 
     def quit(self):
+        for p in self.panes:
+            self._try(p._dragged)
+        self.save_places()
+        self.ended("the operator clicked Fermer")
         for p in list(self.panes):
             p.window.destroy()
 
@@ -1034,27 +1144,61 @@ class App:
         except Exception:
             log(traceback.format_exc())
 
-    def run(self):
+    # -------- starts and stops, in widget.log
+    def started(self):
+        with brain.connect() as conn:
+            before = brain.get_meta(conn, "widget:run")
+            brain.set_meta(conn, "widget:run", os.getpid())
+        if before:
+            log("the last run (pid %s) ended without a word: program killed, crash or power cut"
+                % before)
+        log("start: pid %d" % os.getpid())
+
+    def ended(self, why):
+        if self._ended:
+            return
+        self._ended = True
+        log("stop: pid %d, %s" % (os.getpid(), why))
+
+        def clear():
+            with brain.connect() as conn:
+                conn.execute("DELETE FROM meta WHERE key='widget:run'")
+        self._try(clear)
+
+    def run(self, again=None):
         import webview
+        self._try(self.started)
         webview.settings["ALLOW_DOWNLOADS"] = False
         webview.settings["DRAG_REGION_DIRECT_TARGET_ONLY"] = True
         with contextlib.suppress(OSError, AttributeError):
             ctypes.windll.shcore.SetProcessDpiAwareness(2)
-        self._open("main", "moi")
+        self._open("main", self.places.get("main", {}).get("view", "moi"))
+        if again:
+            threading.Thread(target=self._listen, args=(again,), daemon=True).start()
         threading.Thread(target=self.loop, daemon=True).start()
         threading.Thread(target=self.sender, daemon=True).start()
-        webview.start(http_server=False, private_mode=True, debug=False)
-        self._stop = True
+        try:
+            webview.start(http_server=False, private_mode=True, debug=False)
+            self.ended("reason unknown")
+        except BaseException:
+            self.ended("error\n" + traceback.format_exc())
+            raise
+        finally:
+            self._stop = True
 
 
 def main():
     if sys.platform != "win32":
         print("Ce widget ne tourne que sous Windows.")
         return 1
-    main.mutex = _k.CreateMutexW(None, False, "Local\\TheOfficeSecondBrain")
-    if ctypes.get_last_error() == 183:
-        return 0                 # already open
-    App(Store()).run()
+    main.mutex = _k.CreateMutexW(None, False, NAME)
+    there = ctypes.get_last_error() == 183
+    again = _k.CreateEventW(None, False, False, NAME + "Show")
+    if there:                    # already open: ask that one to come to the front
+        _u.AllowSetForegroundWindow(0xFFFFFFFF)
+        _k.SetEvent(again)
+        return 0
+    App(Store()).run(again)
     return 0
 
 

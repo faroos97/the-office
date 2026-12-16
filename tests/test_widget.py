@@ -374,6 +374,116 @@ class Geometry(unittest.TestCase):
                         self.assertTrue(area[0] <= x and area[1] <= y and x + w <= area[2]
                                         and y + h <= area[3], (area, fmt, view, corner))
 
+    def test_side_bar_keeps_its_side(self):
+        area = (0, 0, 3440, 1392)
+        self.assertEqual(widget.geometry("bar", "moi", (430, 900), area), (0, 0, 430, 1392))
+        self.assertEqual(widget.geometry("bar", "moi", (9000, 0), area), (3010, 0, 430, 1392))
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows only")
+class Window(unittest.TestCase):
+    """The places and the pin, on a window that exists only here."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        for what, value in ((brain, {"DB_PATH": os.path.join(self.dir, "office.db")}),
+                            (widget, {"LOG": os.path.join(self.dir, "widget.log")})):
+            p = mock.patch.multiple(what, **value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.at, self.calls, self.held = [0, 0, 0, 0], [], 0
+        u = mock.Mock()
+        u.IsIconic.return_value = 0
+        u.GetDpiForWindow.return_value = 96
+        u.GetAsyncKeyState.side_effect = lambda k: self.held
+
+        def put(hwnd, front, x, y, w, h, flags):
+            self.calls.append(front.value)
+            if not flags & 2:
+                self.at[:] = x, y, w, h
+        u.SetWindowPos.side_effect = put
+        for p in (mock.patch.object(widget, "_u", u),
+                  mock.patch.object(widget, "work_area", lambda corner=None: (0, 0, 1920, 1040)),
+                  mock.patch.object(widget.Pane, "hwnd", 1),
+                  mock.patch.object(widget.Pane, "rect", lambda p: tuple(self.at))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def app(self):
+        a = widget.App(None)
+        pane = widget.Pane(a, "main", a.places.get("main", {}).get("view", "moi"))
+        pane.corners = dict(a.places.get("main", {}).get("corners", {}))
+        a.panes.append(pane)
+        return a, pane
+
+    def test_pywebview_keeps_its_own_functions(self):
+        import ctypes
+        self.assertIsNone(ctypes.windll.user32.SetWindowPos.argtypes)
+
+    def test_a_drag_is_kept_after_a_restart(self):
+        a, p = self.app()
+        p.place("compact")
+        self.at[:2] = 300, 200
+        self.held = -32768
+        p.settle()
+        self.assertEqual(p.corners, {})                  # the button is still down
+        self.held = 0
+        p.settle()
+        self.assertEqual(p.corners["free"], (644, 660))
+        a, p = self.app()
+        p.place(a.places["main"]["fmt"])
+        self.assertEqual(self.at, [300, 200, 344, 460])
+
+    def test_left_half_outside_it_comes_back(self):
+        _, p = self.app()
+        p.place("compact")
+        self.at[:2] = 1800, 1000
+        p.settle()
+        self.assertEqual(self.at, [1568, 572, 344, 460])
+
+    def test_the_side_bar_has_its_own_place(self):
+        _, p = self.app()
+        p.place("compact")
+        free = list(self.at)
+        p.place("bar")
+        self.at[:2] = 100, 60
+        p.settle()
+        self.assertEqual(self.at, [100, 0, 430, 1040])
+        p.place("compact")
+        self.assertEqual(self.at, free)
+
+    def test_the_pin_is_kept(self):
+        a, p = self.app()
+        p.place("compact")
+        self.assertEqual(self.calls[-1], -1 & (2 ** 64 - 1))
+        a.pin("compact", False)
+        self.assertEqual(self.calls[-1], -2 & (2 ** 64 - 1))
+        a, p = self.app()
+        p.place("fold")
+        self.assertEqual(self.calls[-1], -2 & (2 ** 64 - 1))
+        self.assertFalse(a.pinned("wide"))
+        a.pin("wide", True)
+        self.assertEqual((a.pinned("wide"), a.pinned("bar")), (True, False))
+
+    def test_unreadable_places_are_ignored(self):
+        with brain.connect() as c:
+            brain.set_meta(c, "widget:places", '{"pins": {"small": 3}, "panes": {"main": 1}}')
+        a, _ = self.app()
+        self.assertEqual((a.places, a.pins), ({}, {"small": True, "wide": False}))
+
+    def test_starts_and_stops_are_written(self):
+        a, _ = self.app()
+        a.started()
+        b, _ = self.app()                                # the first one was killed
+        b.started()
+        b.ended("the operator clicked Fermer")
+        b.ended("reason unknown")
+        c, _ = self.app()
+        c.started()
+        with open(widget.LOG, encoding="utf-8") as f:
+            said = [line[20:].split(":")[0].split(" (")[0] for line in f]
+        self.assertEqual(said, ["start", "the last run", "start", "stop", "start"])
+
 
 if __name__ == "__main__":
     unittest.main()
