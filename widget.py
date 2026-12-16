@@ -1046,7 +1046,7 @@ class App:
         self.save_places()
         if len(self.panes) < 2:
             self.ended({"WindowsShutDown": "Windows is closing the session",
-                        "TaskManagerClosing": "closed from the task manager",
+                        "TaskManagerClosing": "closed by another program (task manager, taskkill)",
                         "UserClosing": "window closed (Alt+F4 or the taskbar)"}.get(reason, reason))
 
     def _closed(self, pane):
