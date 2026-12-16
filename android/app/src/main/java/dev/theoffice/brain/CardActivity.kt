@@ -157,7 +157,7 @@ class CardActivity : Screen() {
             notice(if (s.going) R.drawable.box_ask else R.drawable.box_bad, s.title,
                 listOf("« ${s.say} »", s.detail).filter { it.isNotEmpty() }.joinToString("\n"))
         } else if (p != null) {
-            notice(R.drawable.box_bad, "Pas dans la file du PC", "« ${p.say} » n'est pas partie, ou le widget du PC a redémarré avant. Regarde, puis renvoie-la.")
+            notice(R.drawable.box_bad, "Pas dans la file du PC", "« ${p.say} » n'attend plus sur le PC. Elle a pu y être annulée. Regarde la conversation avant de la renvoyer.")
         }
     }
 
