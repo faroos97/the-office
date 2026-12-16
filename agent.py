@@ -8,10 +8,13 @@
     python agent.py tell <agent> <message>    leave a message for another agent
     python agent.py tell all <message>        leave the same message for every agent on the board
     python agent.py inbox [--wait SECONDS]    messages for you (optionally wait for one)
-    python agent.py new <directory> <task> [--model M] [--name N]
+    python agent.py new <directory> <task> [--model M] [--name N] [--keep]
                                               start a new agent (its own terminal) on a task;
                                               its model comes from the routing table in
-                                              config.json unless you name one with --model
+                                              config.json unless you name one with --model.
+                                              Its window is closed once it has finished
+                                              (see reaper.py), unless --keep
+    python agent.py close <agent> [--force]   close the window of an agent started by `new`
     python agent.py resume <session-id|agent> [--model M] [--name N] [message]
                                               open a new window on an earlier session; closes
                                               nothing; name and model never left to default
@@ -40,6 +43,8 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+
+import reaper
 
 BASE = "http://127.0.0.1:%s" % (os.environ.get("OFFICE_PORT") or "8741")
 ME = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
@@ -453,17 +458,24 @@ def _model_id(model):
     raise SystemExit("error: unknown model %r. Use one of: %s" % (model, ", ".join(sorted(known))))
 
 
-def new(directory, task, model=None, name=None):
+def new(directory, task, model=None, name=None, keep=False):
     body = {"cwd": os.path.abspath(directory), "task": task}
     if model:
         body["model"] = _model_id(model)
     if name:
         body["name"] = name
+    launched = time.time()
     r = _post("/api/spawn", body)
     if not r.get("ok"):
         print("error: %s" % r.get("error"))
         return 1
     print("name: %s" % r.get("name"))
+    if sys.platform.startswith("win") and not keep:
+        try:
+            if not reaper.mark(r["name"], r["cwd"], launched, r.get("model"))["pid"]:
+                print("note: its window was not found yet; the reaper will look again.")
+        except Exception as e:     # the agent is running: an unmarked window only stays open
+            print("note: not marked for automatic closing (%s)." % e)
     print("model: %s (type: %s, why: %s)" % (
         r.get("model"), r.get("type"), r.get("why") or "-"))
     if r.get("area"):
@@ -487,7 +499,13 @@ def resume(args):
     if not rest:
         print("usage: resume <session-id|agent> [--model M] [--name N] [message]")
         return 2
-    body = {"target": rest[0], "message": " ".join(rest[1:])}
+    on_board = any(rest[0].lower() in ("%s %s %s" % (a["session_id"], a["name"], a.get("task"))).lower()
+                   for a in _get("/api/agents")["agents"])
+    old = None if on_board else reaper.closed_record(rest[0])
+    target = old["session_id"] if old else rest[0]
+    if old:     # back under its own name and model
+        name, model = name or old["name"], model or old.get("model")
+    body = {"target": target, "message": " ".join(rest[1:])}
     if model:
         body["model"] = _model_id(model)
     if name:
@@ -523,8 +541,15 @@ def main(argv):
         if cmd == "new" and len(argv) >= 4:
             rest = list(argv[2:])
             model, name = _flag(rest, "--model"), _flag(rest, "--name")
+            keep = "--keep" in rest
+            rest = [x for x in rest if x != "--keep"]
             if len(rest) >= 2:
-                return new(rest[0], " ".join(rest[1:]), model, name)
+                return new(rest[0], " ".join(rest[1:]), model, name, keep)
+        if cmd == "close":
+            rest = [x for x in argv[2:] if x != "--force"]
+            ok, message = reaper.close(" ".join(rest), "--force" in argv[2:])
+            print(message)
+            return 0 if ok else 1
         if cmd == "resume":
             return resume(argv[2:])
         if cmd == "task":

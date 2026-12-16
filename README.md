@@ -331,3 +331,9 @@ MIT, see [LICENSE](LICENSE). The typeface embedded in `board.html` is under the 
 ## Model routing
 
 `config.json` `model_rules` is an ordered table of `{type, match, model, why}`; the first row whose regex matches the task text and folder decides the model, and the last row (`.*`) is the default. `agent.py new` prints `model: X (type: T, why: ...)` and accepts `--model M`; every agent and the built-in task worker is started with an explicit `--model`, never the operator's own default. The table lives in `scripts/set_model_table.py` (run it to write config.json). Results are logged one line per agent to `model_log.jsonl` (when it closes, or when a prompt trigger with `"verdict": "good_job"` fires), corrected with `agent.py models mark`, and summarised by `agent.py models report` (suggestions only).
+
+## Closing finished agents (Windows)
+
+A window started with `agent.py new` is closed once its agent has been "finished, waiting for you" for more than 20 minutes (`reaper_minutes`) and its last message does not end on a question or a pause. Windows opened any other way are never touched. `new --keep` opts out, `agent.py close <agent>` closes one now, `reaper_keep` in `config.json` lists names never to close, `reaper.log` records each closure and `agent.py resume <name>` reopens it.
+
+Install the 10-minute task: `powershell -File scripts/install_reaper_task.ps1` (it uses `run_hidden.vbs`, see the script for the path).
