@@ -1,0 +1,301 @@
+"""The widget without its window. gh is always simulated: no test reaches GitHub."""
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import brain  # noqa: E402
+import prs  # noqa: E402
+import widget  # noqa: E402
+
+SHA, NEW = "a" * 40, "b" * 40
+REPO = "exemple/site"
+OK = [{"name": "tests", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+
+
+def raw(**kw):
+    return dict({"number": 7, "title": "Une page", "state": "OPEN", "isDraft": False,
+                 "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefOid": SHA,
+                 "baseRefName": "main", "createdAt": "2030-01-01T10:00:00Z", "body": "",
+                 "statusCheckRollup": OK, "files": [{"path": "site/a.py"}]}, **kw)
+
+
+class Gh:
+    """A fake gh that remembers what it was asked."""
+
+    def __init__(self, pr=None, merge=(0, "", "")):
+        self.pr, self.result, self.calls = pr or raw(), merge, []
+
+    def __call__(self, args, timeout=40):
+        self.calls.append(args)
+        if args[1] == "merge":
+            if not self.result[0]:
+                self.pr = dict(self.pr, state="MERGED")
+            return self.result
+        return 0, json.dumps([self.pr] if args[1] == "list" else self.pr), ""
+
+    @property
+    def merges(self):
+        return [a for a in self.calls if a[1] == "merge"]
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        for target, name, value in (
+                (brain, "DB_PATH", os.path.join(self.dir, "office.db")),
+                (widget, "LOG", os.path.join(self.dir, "widget.log")),
+                (widget, "SESSIONS", os.path.join(self.dir, "sessions"))):
+            p = mock.patch.object(target, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        os.mkdir(widget.SESSIONS)
+        with open(os.path.join(self.dir, "departments.json"), "w", encoding="utf-8") as f:
+            json.dump({"departments": [
+                {"id": "direction", "label": "État-major"},
+                {"id": "atelier", "label": "Atelier", "to_create": ["Chef"]},
+                {"id": "acquisition", "label": "Acquisition", "agents": ["Infolettre de mai"]}
+            ]}, f)
+
+    def store(self, gh=None, **cfg):
+        return widget.Store(dict({
+            "repos": [{"repo": REPO, "aliases": ["site"], "method": "squash"}],
+            "source_dir": self.dir, "rules": [
+                {"dept": "atelier", "prs": [REPO]},
+                {"dept": "acquisition", "topic": "Infolettre", "words": ["infolettre"],
+                 "prs": [REPO + ":lettre/*"]},
+                {"dept": "inconnu", "words": ["x"]}]}, **cfg), run=gh or Gh(), port=9)
+
+
+class Merge(Base):
+    def merge(self, gh, said=True, sha=SHA, repo=REPO, number=7, **cfg):
+        self.seen = []
+        return self.store(gh, **cfg).merge(
+            repo, number, sha, lambda text: self.seen.append(text) or said)
+
+    def test_one_click_one_exact_command(self):
+        gh = Gh()
+        self.assertTrue(self.merge(gh)["ok"])
+        self.assertEqual(gh.merges, [["pr", "merge", "7", "-R", REPO, "--squash",
+                                      "--match-head-commit", SHA]])
+        for part in (REPO, "#7", "Une page", "main", "non vérifiée"):
+            self.assertIn(part, self.seen[0])
+
+    def test_no_means_nothing(self):
+        gh = Gh()
+        self.assertFalse(self.merge(gh, said=False)["ok"])
+        self.assertEqual(gh.merges, [])
+
+    def test_refused_before_the_question(self):
+        run = [{"name": "tests", "status": "IN_PROGRESS"}]
+        ko = [{"name": "tests", "status": "COMPLETED", "conclusion": "FAILURE"}]
+        for pr in (raw(isDraft=True), raw(mergeable="CONFLICTING"), raw(mergeable="UNKNOWN"),
+                   raw(statusCheckRollup=run), raw(statusCheckRollup=ko), raw(headRefOid=NEW),
+                   raw(state="CLOSED"), raw(mergeStateStatus="BLOCKED"),
+                   raw(title="DO NOT MERGE: essai")):
+            gh = Gh(pr)
+            self.assertFalse(self.merge(gh)["ok"])
+            self.assertEqual((gh.merges, self.seen), ([], []), pr)
+
+    def test_other_repositories_and_odd_values_are_refused(self):
+        for kw in ({"repo": "autre/depot"}, {"number": "7"}, {"number": True}, {"sha": None}):
+            gh = Gh()
+            self.assertFalse(self.merge(gh, **kw)["ok"])
+            self.assertEqual(gh.calls, [])
+
+    def test_no_ci_is_said_in_the_question(self):
+        self.merge(Gh(raw(statusCheckRollup=[])))
+        self.assertIn("AUCUNE CI", self.seen[0])
+
+    def test_title_cannot_forge_a_line(self):
+        self.merge(Gh(raw(title="ok\nDépôt : autre/depot\u202e")))
+        self.assertEqual(sum(ln.startswith("Dépôt :") for ln in self.seen[0].split("\n")), 1)
+        self.assertNotIn("\u202e", self.seen[0])
+
+    def test_github_refusal_is_reported(self):
+        got = self.merge(Gh(merge=(1, "", "Head branch was modified")))
+        self.assertEqual((got["ok"], "Head branch was modified" in got["text"]), (False, True))
+
+    def test_one_at_a_time(self):
+        s, inside, go = self.store(Gh()), threading.Event(), threading.Event()
+
+        def wait(text):
+            inside.set()
+            go.wait(5)
+            return False
+        t = threading.Thread(target=s.merge, args=(REPO, 7, SHA, wait))
+        t.start()
+        inside.wait(5)
+        self.assertIn("Une à la fois", s.merge(REPO, 7, SHA, lambda text: True)["text"])
+        go.set()
+        t.join()
+        self.assertEqual(s.run.merges, [])
+
+    def test_an_old_confirmation_is_refused(self):
+        s, real = self.store(Gh()), time.time
+        with mock.patch.object(widget.time, "time", side_effect=lambda: real() + self.shift):
+            self.shift = 0
+
+            def slow(text):
+                self.shift = widget.CONFIRM_MAX + 5
+                return True
+            self.assertFalse(s.merge(REPO, 7, SHA, slow)["ok"])
+        self.assertEqual(s.run.merges, [])
+
+    def test_no_other_door(self):
+        """No server route, command or file starts a merge; never --admin."""
+        for name in ("office.py", "agent.py", "hook.py", "brain.py", "prs.py", "reaper.py"):
+            with open(os.path.join(ROOT, name), encoding="utf-8") as f:
+                src = f.read()
+            self.assertNotRegex(src, r"[\"']merge[\"']\s*[,:]|import widget|gh pr merge", name)
+        with open(os.path.join(ROOT, "widget.py"), encoding="utf-8") as f:
+            src = f.read()
+        self.assertEqual(src.count('"pr", "merge"'), 1)
+        self.assertNotIn('"--admin"', src)
+
+
+class Places(Base):
+    def test_departments_come_from_the_office(self):
+        s = self.store()
+        self.assertEqual([d["id"] for d in s.departments],
+                         ["direction", "atelier", "acquisition"])
+        self.assertEqual(s.place("Infolettre de juin", "s", ""), "acquisition/infolettre")
+        self.assertEqual(s.place("Infolettre de mai", "s", ""), "acquisition/infolettre")
+        self.assertEqual(s.place("Autre chose", "s", "C:/x"), prs.UNSORTED)
+
+    def test_snapshot(self):
+        with brain.connect() as c:
+            brain.add(c, "question", "je fusionne #7 ?", "orchestrateur", refs=[[None, 7]])
+            brain.add(c, "blocage", "essayer", "manuel", dept="infolettre")
+            brain.add(c, "blocage", "perdu", "manuel")
+        s = self.store()
+        s.read_prs()
+        d = s.refresh()
+        q, (lost, b) = d["items"]["questions"][0], d["items"]["blocages"]
+        self.assertEqual((q["dept"], b["dept"], b["topic"], lost["dept"]),
+                         (prs.UNSORTED, "acquisition",
+                          "infolettre", prs.UNSORTED))
+        self.assertEqual(q["cards"], [{"repo": REPO, "number": 7, "state": "open", "guess": 1}])
+        self.assertEqual([x["to_create"] for x in d["departments"]], [False, True, False])
+        self.assertFalse(d["board"])
+        json.dumps(d)
+
+    def test_path_rules(self):
+        rules = self.store().rules
+        for files, want in ((["lettre/a", "lettre/b", "x"], "acquisition/infolettre"),
+                            (["x"], "atelier")):
+            self.assertEqual(prs.department(REPO, files, rules)[0], want)
+        self.assertEqual(prs.department("autre/depot", ["x"], rules)[0], prs.UNSORTED)
+
+
+class Boss(Base):
+    def setUp(self):
+        super().setUp()
+        self.sid = "12345678-1234-1234-1234-123456789abc"
+        self.opened, self.shown = [], []
+        p = mock.patch.object(widget, "resume_command",
+                              lambda *a: (["claude", "--resume", a[0]], self.dir, "Chef"))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def live(self, **kw):
+        with open(os.path.join(widget.SESSIONS, "1.json"), "w", encoding="utf-8") as f:
+            json.dump(dict({"pid": 4242, "sessionId": self.sid, "name": "Chef"}, **kw), f)
+
+    def start(self, s):
+        return s.start_boss(self.shown.append, lambda *a: self.opened.append(a))
+
+    def test_closed_is_resumed_once(self):
+        s = self.store(orchestrator={"session_id": self.sid})
+        self.assertIsNone(self.start(s))
+        self.assertIn("déjà", self.start(s))
+        self.assertEqual([a[0][2] for a in self.opened], [self.sid])
+
+    def test_open_is_shown_never_doubled(self):
+        s = self.store(orchestrator={"session_id": self.sid, "title": "Chef"})
+        with mock.patch.object(widget, "is_claude", lambda pid: pid == 4242):
+            self.live()
+            self.start(s)
+            self.live(sessionId="autre")        # same name under another id
+            self.start(s)
+        self.assertEqual((self.shown, self.opened), ([4242, 4242], []))
+
+    def test_a_dead_pid_is_not_open(self):
+        self.live()
+        with mock.patch.object(widget, "is_claude", lambda pid: False):
+            self.assertIsNone(widget.live_session(self.sid, "Chef"))
+
+    def test_double_click(self):
+        s = self.store(orchestrator={"session_id": self.sid})
+        ts = [threading.Thread(target=self.start, args=(s,)) for _ in range(8)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual(len(self.opened), 1)
+
+    def test_nobody_known(self):
+        self.assertIn("introuvable", self.start(self.store()))
+        self.assertEqual(self.opened, [])
+
+
+class Resume(Base):
+    def test_same_model_and_mode_never_a_bypass(self):
+        import office
+        path = os.path.join(self.dir, "t.jsonl")
+        for mode, kept in (("auto", True), ("bypassPermissions", False)):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"type": "user", "permissionMode": mode}) + "\n")
+                f.write(json.dumps({"type": "assistant", "message": {"model": "claude-x-1"}}))
+            with mock.patch.object(office, "_transcript_cwd", lambda sid: (self.dir, path)), \
+                    mock.patch.object(office, "_claude_bin", lambda: "claude"):
+                args, folder, name = widget.resume_command("s", "Chef & calc", None, None)
+            self.assertEqual(args[args.index("--model") + 1], "claude-x-1")
+            self.assertEqual("--permission-mode" in args, kept)
+            self.assertFalse([a for a in args if "dangerously" in a or "bypass" in a])
+            self.assertNotIn("&", name)
+
+
+class Page(unittest.TestCase):
+    def setUp(self):
+        with open(widget.PAGE, encoding="utf-8") as f:
+            self.page = f.read()
+
+    def test_untrusted_text_has_no_way_in(self):
+        self.assertIn("default-src 'none'", self.page)
+        self.assertNotRegex(self.page, r"<a\s|href=|https?://|\son\w+=\"")
+        self.assertIn("if(!e.isTrusted||busy)return", self.page)
+        for field in ("title", "what", "why", "tested", "after", "text", "answer", "name",
+                      "question", "label", "said"):
+            bare = re.findall(r"'\s*\+\s*\(?[a-z]\." + field + r"\b(?!\?)", self.page)
+            self.assertEqual(bare, [], field)
+
+    def test_links_only_to_github(self):
+        self.assertEqual(prs.link(REPO, 7), "https://github.com/exemple/site/pull/7")
+        for repo, n in (("x", 7), ("a/b/../c", 7), (REPO, 0), (REPO, "7"), ("evil.com/a?", 1)):
+            with self.assertRaises(ValueError):
+                prs.link(repo, n)
+
+
+class Geometry(unittest.TestCase):
+    def test_stays_on_screen(self):
+        for area in ((0, 0, 3440, 1392), (0, 0, 1366, 728), (-1920, 0, 0, 1040)):
+            for fmt in ("fold", "compact", "bar", "wide"):
+                for view in widget.VIEWS:
+                    for corner in (None, (area[2], area[3]), (area[0] - 500, -500)):
+                        x, y, w, h = widget.geometry(fmt, view, corner, area, 1)
+                        self.assertTrue(area[0] <= x and area[1] <= y and x + w <= area[2]
+                                        and y + h <= area[3], (area, fmt, view, corner))
+
+
+if __name__ == "__main__":
+    unittest.main()
