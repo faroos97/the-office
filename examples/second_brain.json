@@ -1,0 +1,51 @@
+{
+  "repos": [
+    {
+      "repo": "exemple/outils",
+      "aliases": [
+        "outils"
+      ],
+      "method": "squash"
+    },
+    {
+      "repo": "exemple/site",
+      "aliases": [
+        "site"
+      ],
+      "method": "squash"
+    }
+  ],
+  "backup_dir": "D:/Sauvegardes/the-office",
+  "exclude_folders": [
+    "COURS"
+  ],
+  "center": "direction",
+  "orchestrator": {
+    "title": "Mon orchestrateur",
+    "session_id": ""
+  },
+  "rules": [
+    {
+      "dept": "acquisition",
+      "topic": "Infolettre",
+      "words": [
+        "infolettre"
+      ],
+      "prs": [
+        "exemple/outils:infolettre*"
+      ]
+    },
+    {
+      "dept": "atelier",
+      "words": [
+        "site"
+      ],
+      "folders": [
+        "site"
+      ],
+      "prs": [
+        "exemple/site"
+      ]
+    }
+  ]
+}

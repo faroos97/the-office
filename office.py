@@ -32,11 +32,13 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
 
+import brain
 import models
 import transcripts
 import tree
@@ -1962,6 +1964,16 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, fn(payload), "application/json")
 
 
+def _daily_backup():
+    """One copy of office.db a day, when second_brain.json names a "backup_dir"."""
+    while True:
+        try:
+            brain.backup_if_due()
+        except Exception as e:     # a full or missing drive must not stop the board
+            print("backup failed: %s" % e, flush=True)
+        time.sleep(3600)
+
+
 def main():
     ap = argparse.ArgumentParser(description="The Office: live Claude Code agent board")
     ap.add_argument("--port", type=int,
@@ -1991,6 +2003,7 @@ def main():
     print("The Office running at http://%s:%d  (Ctrl-C to stop)%s" % (
         HOST, args.port,
         "  [new agents: on]" if os.environ.get("OFFICE_ALLOW_SPAWN") == "1" else ""))
+    threading.Thread(target=_daily_backup, daemon=True).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

@@ -30,6 +30,13 @@
                                               say how an agent's work turned out
     python agent.py manager start|stop|status the floor manager registers itself
                                               (start prints its rulebook, manager.md)
+    python agent.py questions                 what waits on the operator, numbered (Q12)
+    python agent.py echeance <YYYY-MM-DD[ HH:MM]> <text> [--dept ID]
+    python agent.py rencontre <YYYY-MM-DD[ HH:MM]|-> <text> [--dept ID]
+    python agent.py blocage <text> [--dept ID] [--detail <what to do, step by step>]
+                                              put a deadline, a meeting ("-": no date yet) or
+                                              a blocker on the second brain; works without
+                                              the server
     python agent.py wait [--timeout 100]      sleep until something changes, then say what
 
 <agent> is loose: its folder name, a few words of its title, or the start of its session
@@ -522,6 +529,28 @@ def resume(args):
     return 0
 
 
+def brain_add(kind, args):
+    import brain
+    rest = list(args)
+    dept, detail, due = _flag(rest, "--dept"), _flag(rest, "--detail"), None
+    if kind != "blocage":
+        day = rest.pop(0) if rest else ""
+        due = brain.parse_date(day)
+        if not due and not (kind == "rencontre" and day == "-"):
+            print("error: the date comes first, as 2026-12-22 or \"2026-12-22 14:30\"")
+            return 2
+    text = " ".join(rest).strip()
+    if not text:
+        print("usage: %s %s<text> [--dept ID]" % (kind, "" if kind == "blocage" else "<date> "))
+        return 2
+    with brain.connect() as conn:
+        num = brain.add(conn, kind, text, "manuel", session_id=ME or None, due=due, dept=dept,
+                        detail=detail)
+    print("Q%d added: %s%s" % (num, text, " (%s)" % due if due else ""))
+    print("Settle it with a line of its own: RÉPONDU : Q%d | what was done" % num)
+    return 0
+
+
 def main(argv):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -558,6 +587,11 @@ def main(argv):
             return manager(argv[2:])
         if cmd == "models":
             return models_cmd(argv[2:])
+        if cmd == "questions":
+            import brain
+            return brain.main(["status"])
+        if cmd in ("echeance", "rencontre", "blocage"):
+            return brain_add(cmd, argv[2:])
         if cmd == "wait":
             rest = list(argv[2:])
             t = _flag(rest, "--timeout")

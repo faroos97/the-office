@@ -23,6 +23,11 @@ three things:
      session instead of being remembered by each agent. The prompt is matched here,
      in this process; it is not sent anywhere.
 
+  5. Second brain (brain.py): puts the floor manager's open questions, five at most, at
+     the top of its context after a start, a resume or a compaction, and keeps the list
+     up to date when a turn ends. This reads office.db directly and runs before the
+     report above, so it works while the server is down.
+
 Wire it for: SessionStart, UserPromptSubmit, PostToolUse, Notification, Stop, SessionEnd
 (see README.md). Standard library only. Fails silent and fast: a hook must never slow
 down or break a session.
@@ -107,6 +112,17 @@ def prompt_verdict(prompt, config_path=None):
     return None
 
 
+def second_brain(event, data):
+    """The floor manager's open questions, or ''. Never raises: see step 5 above."""
+    try:
+        import brain
+        return brain.on_hook(event, data.get("session_id"), data.get("cwd"),
+                             data.get("transcript_path"), data.get("last_assistant_message"),
+                             data.get("source"))
+    except Exception:
+        return ""
+
+
 def main():
     try:
         # bytes -> UTF-8 explicitly: on Windows sys.stdin defaults to the ANSI code page
@@ -125,6 +141,11 @@ def main():
     if not session_id:
         return
     event = data.get("hook_event_name") or (sys.argv[1] if len(sys.argv) > 1 else "")
+
+    waiting = second_brain(event, data)
+    if waiting and os.environ.get("OFFICE_BRIEF") != "0":
+        sys.stdout.buffer.write((waiting + "\n\n").encode("utf-8"))
+        sys.stdout.buffer.flush()
 
     payload = {
         "session_id": session_id,

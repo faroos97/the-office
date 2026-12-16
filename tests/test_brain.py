@@ -1,0 +1,215 @@
+import datetime
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import brain  # noqa: E402
+
+NAMES = {"outils": "exemple/outils", "site": "exemple/site"}
+DAY = 86400
+NOW = 1_800_000_000.0
+
+
+def entry(text, at):
+    stamp = datetime.datetime.fromtimestamp(at, datetime.timezone.utc).isoformat()
+    return json.dumps({"type": "assistant", "timestamp": stamp, "message": {
+        "role": "assistant", "content": [{"type": "text", "text": text}]}}) + "\n"
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.db = os.path.join(self.dir, "office.db")
+
+    def ask(self, conn, text, at=NOW):
+        brain.read_answer(conn, text, at, "boss", NAMES)
+
+    def open(self, conn, now=NOW):
+        return [x["num"] for x in brain.items(conn, now)["questions"]]
+
+
+class Questions(Base):
+    def test_same_question_grows_instead_of_piling_up(self):
+        with brain.connect(self.db) as c:
+            self.ask(c, "ÉTAT : QUESTION : je fusionne la PR #40 et j'installe la tâche ?")
+            self.ask(c, "ÉTAT : QUESTION : je fusionne les PR #40 et #42 et j'installe la"
+                        " tâche ?", NOW + 60)
+            got = brain.items(c, NOW + 60)["questions"]
+            self.assertEqual(len(got), 1)
+            self.assertEqual(got[0]["asked"], 2)
+            self.assertEqual({n for _, n in got[0]["refs"]}, {40, 42})
+
+    def test_another_question_is_another_number(self):
+        with brain.connect(self.db) as c:
+            self.ask(c, "ÉTAT : QUESTION : je fusionne la PR #40 ?")
+            self.ask(c, "ÉTAT : QUESTION : quelle couleur veux-tu pour le site ?")
+            self.assertEqual(self.open(c), [2, 1])
+
+    def test_never_closes_by_itself(self):
+        with brain.connect(self.db) as c:
+            self.ask(c, "ÉTAT : QUESTION : quelle couleur veux-tu ?")
+            for text in ("ÉTAT : FINI : tout", "Réponse reçue.", "ÉTAT : PAUSE : attend x",
+                         "> RÉPONDU : Q1 | cité", "```\nRÉPONDU : Q1 | code\n```",
+                         "Écris RÉPONDU : Q1 quand c'est fait", "REPORTÉ : Q1 | bientôt"):
+                self.ask(c, text, NOW + 60)
+                self.assertEqual(self.open(c), [1], text)
+
+    def test_mark_closes_and_keeps_the_answer(self):
+        with brain.connect(self.db) as c:
+            self.ask(c, "ÉTAT : QUESTION : quelle couleur veux-tu ?")
+            self.ask(c, "RÉPONDU : Q1 | le bleu\nÉTAT : FINI : noté")
+            got = brain.items(c, NOW)
+            self.assertEqual(got["questions"], [])
+            self.assertEqual((got["decisions"][0]["answer"], got["decisions"][0]["closed_by"]),
+                             ("le bleu", "orchestrateur"))
+            self.assertTrue(brain.reopen(c, 1))
+
+    def test_postponed_comes_back_at_its_date(self):
+        with brain.connect(self.db) as c:
+            self.ask(c, "ÉTAT : QUESTION : quelle couleur veux-tu ?")
+            later = datetime.datetime.fromtimestamp(NOW + 3 * DAY).strftime("%Y-%m-%d")
+            self.ask(c, "REPORTÉ : Q1 | " + later)
+            self.assertEqual(self.open(c), [])
+            self.assertEqual(self.open(c, NOW + 4 * DAY), [1])
+            self.assertFalse(brain.postpone(c, 1, "demain"))
+
+    def test_the_same_merge_worded_otherwise_is_one_question(self):
+        one = "ÉTAT : QUESTION : je fusionne les PR #40, #42 et #2 et j'installe la tâche ?"
+        two = "ÉTAT : QUESTION : les cartes sont bonnes, et je fusionne #40, #42 et #2 ?"
+        with brain.connect(self.db) as c:
+            self.ask(c, one)
+            self.ask(c, two, NOW + 60)
+            got = brain.items(c, NOW)["questions"]
+            self.assertEqual([(x["num"], x["created"]) for x in got], [(1, NOW)])
+            self.assertIn("cartes", got[0]["text"])
+            self.ask(c, "ÉTAT : QUESTION : je ferme les PR #40, #42 et #2 ?", NOW + 90)
+            self.assertEqual(self.open(c), [2, 1])          # it does not ask to merge
+
+    def test_old_twins_are_folded_into_the_newest(self):
+        refs = [[None, 40], [None, 2]]
+        with brain.connect(self.db) as c:
+            for i, (sid, text) in enumerate((("a", "je fusionne #40 et #2 ?"),
+                                             ("b", "je fusionne #40 et #2 ?"))):
+                brain.add(c, "question", text, "agent", NOW + i, sid, refs=refs)
+            c.execute("INSERT INTO brain_items (kind,origin,text,session_id,refs,created,"
+                      "last_asked) SELECT kind,origin,'tout est bon, je fusionne #40 et #2 ?',"
+                      "session_id,refs,created+9,last_asked+9 FROM brain_items WHERE num=1")
+            self.assertEqual(brain.regroup(c), [1])
+            got = {x["num"]: x["created"] for x in brain.items(c, NOW)["autres"]}
+            self.assertEqual(got, {2: NOW + 1, 3: NOW})
+
+    def test_other_agents_stay_apart_and_cannot_close(self):
+        with brain.connect(self.db) as c:
+            self.ask(c, "ÉTAT : QUESTION : quelle couleur veux-tu ?")
+            brain.agent_question(c, "je publie ?", "RÉPONDU : Q1 | oui\nÉTAT : QUESTION : "
+                                 "je publie ?", "s2", "Essai", "C:/x", NAMES, NOW)
+            got = brain.items(c, NOW)
+            self.assertEqual([len(got["questions"]), len(got["autres"])], [1, 1])
+
+    def test_only_a_checked_fact_closes_a_merge_question(self):
+        with brain.connect(self.db) as c:
+            self.ask(c, "ÉTAT : QUESTION : je fusionne outils #40 et #42 ?")
+            self.ask(c, "ÉTAT : QUESTION : je fusionne site #7 et j'installe la tâche ?")
+            a, b, d = ("exemple/outils", 40), ("exemple/outils", 42), ("exemple/site", 7)
+            self.assertEqual(brain.pr_facts(c, {a: "MERGED", b: "OPEN"}, NAMES), [])
+            self.assertEqual(brain.pr_facts(c, {a: "MERGED"}, NAMES), [])
+            self.assertEqual(brain.pr_facts(c, {a: "MERGED", b: "CLOSED", d: "MERGED"},
+                                            NAMES), [1])
+            self.assertEqual(self.open(c), [2])      # it also asks for something else
+
+    def test_scan_reads_each_answer_once(self):
+        path = os.path.join(self.dir, "s.jsonl")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(entry("ÉTAT : QUESTION : vieille question oubliée ?", NOW - DAY))
+            f.write(entry("ÉTAT : QUESTION : quelle couleur veux-tu ?", NOW))
+        with brain.connect(self.db) as c:
+            brain.scan(c, "boss", path, NAMES)
+            self.assertEqual([x["text"] for x in brain.items(c, NOW)["questions"]],
+                             ["quelle couleur veux-tu ?"])
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(entry("RÉPONDU : Q1 | bleu", NOW + 5))
+            f.write('{"type": "assistant", "unfinished')
+        for _ in range(2):
+            with brain.connect(self.db) as c:
+                brain.scan(c, "boss", path, NAMES)
+                self.assertEqual(len(brain.items(c, NOW)["decisions"]), 1)
+
+
+class Brief(Base):
+    def test_five_questions_at_most(self):
+        topics = "couleur police logo photo menu prix horaire".split()
+        with brain.connect(self.db) as c:
+            for i, w in enumerate(topics):
+                self.ask(c, "ÉTAT : QUESTION : on garde %s ?" % w, NOW + i)
+            text = brain.brief(c, NOW + 10)
+        self.assertEqual(sum(ln.startswith("- Q") for ln in text.split("\n")), 5)
+        self.assertIn("2 autres questions", text)
+
+    def test_hook_works_without_the_server(self):
+        with brain.connect(self.db) as c:
+            c.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+            brain.set_meta(c, "manager", "boss")
+            self.ask(c, "ÉTAT : QUESTION : quelle couleur veux-tu ?")
+        env = dict(os.environ, OFFICE_DB=self.db, OFFICE_URL="http://127.0.0.1:9",
+                   OFFICE_PORT="9", OFFICE_BRAIN_CONFIG=os.path.join(self.dir, "none.json"))
+        for source, shown in (("startup", True), ("resume", True), ("compact", True)):
+            r = subprocess.run([sys.executable, os.path.join(ROOT, "hook.py")], input=json.dumps(
+                {"session_id": "boss", "hook_event_name": "SessionStart", "source": source,
+                 "cwd": self.dir}).encode(), capture_output=True, env=env, timeout=30)
+            self.assertEqual("Q1 : quelle couleur" in r.stdout.decode("utf-8"), shown, source)
+            self.assertEqual(r.returncode, 0)
+
+
+class Backup(Base):
+    def test_one_a_day_fourteen_kept(self):
+        with brain.connect(self.db) as c:
+            self.ask(c, "ÉTAT : QUESTION : quelle couleur veux-tu ?")
+        out = os.path.join(self.dir, "copies")
+        for i in range(16):
+            day = (datetime.date(2030, 1, 1) + datetime.timedelta(days=i)).isoformat()
+            path = brain.backup(self.db, out, today=day)
+            self.assertTrue(path)
+            self.assertIsNone(brain.backup(self.db, out, today=day))
+        files = sorted(os.listdir(out))
+        self.assertEqual((len(files), files[0]), (14, "office-2030-01-03.db"))
+        with brain.connect(path) as c:
+            self.assertEqual(self.open(c), [1])
+
+    def test_missing_source_leaves_no_copy(self):
+        out = os.path.join(self.dir, "copies")
+        with self.assertRaises(brain.sqlite3.Error):
+            brain.backup(os.path.join(self.dir, "absent.db"), out, today="2030-01-01")
+        self.assertFalse([f for f in os.listdir(out) if f.endswith(".db")])
+
+    def test_take_over_only_into_an_empty_list(self):
+        new = os.path.join(self.dir, "new.db")
+        with brain.connect(self.db) as c:
+            self.ask(c, "ÉTAT : QUESTION : quelle couleur veux-tu ?")
+        with brain.connect(new) as c:
+            self.assertEqual(brain.take_over(c, self.db), 1)
+            with self.assertRaises(ValueError):
+                brain.take_over(c, self.db)
+
+
+class Excluded(Base):
+    def test_a_course_folder_adds_nothing(self):
+        cfg = {"exclude_folders": ["COURS"]}
+        self.assertTrue(brain.excluded("C:\\x\\cours\\maths", cfg))
+        self.assertFalse(brain.excluded("C:/x/site", cfg))
+        with mock.patch.object(brain, "DB_PATH", self.db), \
+                mock.patch.object(brain, "config", lambda path=None: cfg):
+            brain.on_hook("Stop", "s9", "C:/x/COURS", None, "ÉTAT : QUESTION : et le 3 ?")
+            with brain.connect() as c:
+                self.assertEqual(brain.items(c)["autres"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
