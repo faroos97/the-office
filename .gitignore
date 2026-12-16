@@ -34,3 +34,7 @@ model_log.jsonl
 
 # Which windows the reaper may close
 /reaper_registry.json*
+
+# The second brain widget: your own repositories, departments and backup folder
+/second_brain.json
+/*.log.old
