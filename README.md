@@ -337,3 +337,24 @@ MIT, see [LICENSE](LICENSE). The typeface embedded in `board.html` is under the 
 A window started with `agent.py new` is closed once its agent has been "finished, waiting for you" for more than 20 minutes (`reaper_minutes`) and its last message does not end on a question or a pause. Windows opened any other way are never touched. `new --keep` opts out, `agent.py close <agent>` closes one now, `reaper_keep` in `config.json` lists names never to close, `reaper.log` records each closure and `agent.py resume <name>` reopens it.
 
 Install the 10-minute task: `powershell -File scripts/install_reaper_task.ps1` (it uses `run_hidden.vbs`, see the script for the path).
+
+## Second brain, a desktop widget (Windows)
+
+One small window with two views. **Moi** is a tree of what waits between you and the floor manager: numbered questions, blockers, deadlines, open pull requests, decisions, closed agents. **Entreprise** shows your departments around the floor manager, each with its lead, its open agents, what waits and its pull requests. The window folds, becomes a side bar or a large view, or splits in two.
+
+```
+python -m venv .venv
+.venv\Scripts\pip install -r requirements-widget.txt
+copy examples\second_brain.json second_brain.json
+.venv\Scripts\pythonw widget.py
+```
+
+Departments come from `departments.json`. `second_brain.json` (ignored by git) names the repositories to follow, the floor manager's conversation, the backup folder, and rules that attach folders, words and file paths to a department or to a topic inside it. What no rule matches is shown as "Non classé", never guessed.
+
+- **Questions.** The hook records the question a floor manager's answer ends on. It closes only with a line `RÉPONDU : Q12 | the answer` from the floor manager, a click, or a fact read on GitHub (a question that only asks for a merge, once every pull request in it is merged or closed). `REPORTÉ : Q12 | 2030-01-31` hides it until then. After a start, a resume or a compaction the hook puts at most five open questions in the floor manager's context, server or not.
+- **Adding items.** `agent.py echeance <date> <text>`, `agent.py rencontre <date|-> <text>`, `agent.py blocage <text>`; `agent.py questions` lists what is open.
+- **The floor manager's button.** It brings its window forward when it is open, and otherwise resumes the same conversation with the same model and permission mode (a mode that skips permissions is not kept). It needs no server and does not open a second window.
+- **Merging.** One button per pull request, then a native Windows confirmation, then `gh pr merge --match-head-commit` on the version shown. Off when checks fail or run, on a conflict, a draft or old data. No server route, command or file can start it. The limit: a program running under your Windows account can call `gh` itself or imitate a click. Only a branch rule on GitHub or a separate account prevents that.
+- **Backup.** With `backup_dir` set, one checked copy of `office.db` per day, the last 14 kept.
+
+Optional, to open it when you sign in to Windows: `powershell -ExecutionPolicy Bypass -File scripts\install_widget_startup.ps1`. Undo it with `-Remove`. Run the script again if the folder moves.

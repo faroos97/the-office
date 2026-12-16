@@ -406,13 +406,13 @@ class Store:
         why = prs.blockers(pr, time.time())
         if why:
             return {"ok": False, "text": why[0]}
-        ci = {"ok": "CI réussie (%d tests)." % pr["ci"]["passed"],
+        ci = {"ok": "CI réussie (%s)." % ", ".join(pr["ci"]["names"])[:120],
               "none": "ATTENTION : AUCUNE CI. Aucun test automatique n'a tourné sur cette PR."}
         safe = "Sécurité : vérifiée." if pr["security"]["verified"] \
             else "Sécurité : non vérifiée."
         if not confirm("Fusionner cette PR ?\n\nDépôt : %s\nNuméro : #%d\nTitre : %s\n\n"
-                       "Vers : %s\nVersion : %s\n%s\n%s\n\nOui : la fusion part tout de suite."
-                       "\nNon : rien ne change." % (repo, number, pr["title"], pr["base"],
+                       "Vers : %s\nVersion : %s\n%s\n%s\n\nOui (Yes) : la fusion part tout de suite."
+                       "\nNon (No) : rien ne change." % (repo, number, pr["title"], pr["base"],
                                                    sha[:10], ci[pr["ci"]["state"]], safe)):
             return {"ok": False, "text": "Rien n'a été fusionné."}
         if time.time() - pr["fetched"] > CONFIRM_MAX:
