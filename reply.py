@@ -156,19 +156,22 @@ def prompt_box(lines, x, y):
 def type_into(con, message, still_good, pause=time.sleep):
     """Type `message` at the prompt of an open console and press Enter. Returns "sent", or
     why not: "busy" (no prompt on the screen), "draft" (the operator is writing there),
-    "changed" (`still_good` said no) or "stuck" (the text may be in the window, not sent)."""
-    box = prompt_box(*con.read())
+    "changed" (`still_good` said no), "mixed" (something else was typed at the same moment:
+    both texts stay there, not sent) or "stuck" (the text may be in the window, not sent)."""
+    want = _bare(message)
+    box = _steady(con, pause)
     if not box:
         return "busy"
-    if not box[2]:
+    there = box[0] == want and not box[1]  # this very answer, left by an earlier try
+    if not box[2] and not there:
         return "draft"
-    want, old = _bare(message), box[1]
     if not still_good():
         return "changed"
-    con.write("\x1b[200~" + message + "\x1b[201~")
+    if not there:
+        con.write("\x1b[200~" + message + "\x1b[201~")
 
     def wait(test):
-        for _ in range(25):
+        for _ in range(50):
             pause(0.1)
             got = prompt_box(*con.read())
             if got and test(got):
@@ -182,19 +185,34 @@ def type_into(con, message, still_good, pause=time.sleep):
 
     box = wait(lambda b: b[0] == want)
     if not box:
-        got = prompt_box(*con.read())
-        if got and got[2] and got[1] == old:
+        got = _steady(con, pause)
+        if got and got[2] and want not in got[1]:
             return "busy"                  # nothing arrived
-        return "stuck"
+        return "mixed" if got and want in got[0] + got[1] else "stuck"
     if box[1]:                             # a real draft; a suggestion would have gone
         return undo("draft")
     if not still_good():
         return undo("changed")
-    last = prompt_box(*con.read())
-    if not last or last[0] != want or last[1]:
-        return "stuck"                     # the operator typed just now: leave it all
+    last = _steady(con, pause)
+    if not last:
+        return "stuck"
+    if last[0] != want or last[1]:
+        return "mixed"                     # the operator typed just now: leave it all
     con.write("\r", 13)
     return "sent" if _left(con, want, pause) else "stuck"
+
+
+def _steady(con, pause):
+    """The prompt once two readings in a row agree: one alone may fall in the middle of a
+    redraw, with the cursor elsewhere."""
+    old = prompt_box(*con.read())
+    for _ in range(20):
+        pause(0.05)
+        got = prompt_box(*con.read())
+        if got == old:
+            break
+        old = got
+    return got
 
 
 def _left(con, want, pause):

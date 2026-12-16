@@ -53,6 +53,7 @@ MODES = ("default", "acceptEdits", "plan", "auto")   # never a mode that skips p
 START_WAIT = 90              # seconds a window we just opened has to show up
 TICK = 4                     # seconds between two readings of the board
 PR_EVERY = 120               # seconds between two readings of GitHub
+TURN_WAIT = 15               # seconds a session gets to say it took the last answer
 CONFIRM_MAX = 120            # a confirmation left open longer is refused
 VIEWS = ("moi", "ent")
 _HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -72,11 +73,13 @@ def transcript_of(sid):
 
 
 # ---------------------------------------------------------------- the floor manager
-def find_session(sid, title=None):
-    """{"pid", "sid", "status"} of an open Claude Code session, by its id or else by its
-    exact name, from the files Claude Code itself keeps. Needs no server. None when it is
-    not open. `status` is idle, busy or waiting (a permission or another prompt)."""
-    named = None
+def find_session(sid, title=None, alive=None):
+    """{"pid", "sid", "status", "since", "twins"} of an open Claude Code session, by its id
+    or else by its exact name, from the files Claude Code itself keeps. Needs no server.
+    None when it is not open. `status` is idle, busy or waiting (a permission or another
+    prompt), `since` when it changed. When several windows hold it, the one started last is
+    meant, always, and `twins` counts the others."""
+    same, named = [], []
     for path in glob.glob(os.path.join(SESSIONS, "*.json")):
         try:
             with open(path, encoding="utf-8") as f:
@@ -84,13 +87,21 @@ def find_session(sid, title=None):
             pid = int(s["pid"])
         except (OSError, ValueError, KeyError, TypeError):
             continue
-        same = bool(sid) and s.get("sessionId") == sid
-        if (same or (title and s.get("name") == title)) and is_claude(pid):
-            got = {"pid": pid, "sid": s.get("sessionId"), "status": s.get("status")}
-            if same:
-                return got
-            named = got
-    return named
+        mine = bool(sid) and s.get("sessionId") == sid
+        if (mine or (title and s.get("name") == title)) \
+                and (alive or is_claude)(pid, s.get("procStart")):
+            (same if mine else named).append({
+                "pid": pid, "sid": s.get("sessionId"), "status": s.get("status"),
+                "since": _number(s.get("statusUpdatedAt")) / 1000,
+                "started": _number(s.get("startedAt"))})
+    found = sorted(same or named, key=lambda g: (g["started"], g["pid"]))
+    if not found:
+        return None
+    return dict(found[-1], twins=sum(g["sid"] == found[-1]["sid"] for g in found) - 1)
+
+
+def _number(v):
+    return v if isinstance(v, (int, float)) else 0
 
 
 def live_session(sid, title=None):
@@ -161,6 +172,7 @@ class Store:
         self.starting, self.launched = threading.Lock(), 0
         self.sends, self.replying = {}, threading.Lock()     # answers on their way, by number
         self.type = reply.send
+        self.entered = {}                        # session -> when its last answer left
         self.refused, self.scopes = {}, None     # (repo, number) -> version GitHub refused
 
     def read_departments(self):
@@ -388,9 +400,10 @@ class Store:
         try:
             with brain.connect() as conn:
                 sid, title = self.boss_id(brain.get_meta(conn, "brain:manager"))
-            pid = live_session(sid, title)
-            if pid:
-                return show(pid)
+            # Any live process that holds it, whatever its program is called by now.
+            held = find_session(sid, title) or find_session(sid, title, is_alive)
+            if held:
+                return show(held["pid"])
             if time.time() - self.launched < START_WAIT:
                 return "L'orchestrateur est déjà en train de s'ouvrir."
             own = self.cfg.get("orchestrator") or {}
@@ -431,7 +444,9 @@ class Store:
 
     def answerable(self, x, seen):
         who = self.target(x, seen)
-        got = {"to": who["to"], "yes_no": False, "said": "", "moved": False, "confirm": False}
+        live = find_session(who["sid"], who["title"])
+        got = {"to": who["to"], "yes_no": False, "said": "", "moved": False, "confirm": False,
+               "twins": live["twins"] if live else 0}
         if x["kind"] == "question":
             text, now = self.last_answer(who["sid"], x["text"])
             got.update(yes_no=reply.yes_no(x["text"]), confirm=reply.risky(x["text"]),
@@ -489,6 +504,7 @@ class Store:
         say = ". ".join(p for p in (say, text) if p)
         with brain.connect() as conn:
             brain.set_meta(conn, "brain:draft:%d" % num, text or say)
+        self.sends.pop(num, None)            # a new click goes to the end of the line
         self.sends[num] = dict(who, num=num, seen=seen, how=how, say=say, message=message,
                                agent=x["origin"] == "agent", state="waiting", note="", at=0)
         return {"ok": True, "text": "Réponse prise. Elle part dès que %s est au repos."
@@ -533,9 +549,13 @@ class Store:
         return find_session(s["sid"], s["title"])
 
     def _send(self, s):
-        if any(o["state"] == "sent" and o["sid"] == s["sid"] for o in self.sends.values()):
-            s["note"] = "Une autre réponse vient de partir vers cette conversation."
-            return
+        for o in self.sends.values():        # one window, one answer at a time, in order
+            if o is s:
+                break
+            if o["sid"] == s["sid"] and o["state"] in ("waiting", "typing", "sent"):
+                s["note"] = "Une autre réponse (Q%d) passe avant vers cette conversation." \
+                    % o["num"]
+                return
         live = find_session(s["sid"], s["title"])
         if not live:
             if not self._item(s["num"])[0] or self._item(s["num"])[0]["state"] != "open":
@@ -547,6 +567,10 @@ class Store:
                          "waiting": "Sa fenêtre attend une permission ou un choix. Ouvre la"
                                     " conversation pour y répondre : rien n'est envoyé là."}.get(
                 live["status"], "Sa fenêtre ne dit pas si elle est au repos.")
+            return
+        # Its file may still say idle from before the last answer: wait for a newer idle.
+        if live["since"] <= self.entered.get(live["sid"], 0) > time.time() - TURN_WAIT:
+            s["note"] = "Elle traite la réponse précédente."
             return
         if not self._good(s):
             return self._fail(s, "La question a changé entre-temps. Rien n'a été envoyé.")
@@ -564,7 +588,11 @@ class Store:
             log("reply Q%d to pid %s: %s" % (s["num"], live["pid"], got))
         s["got"] = got
         if got == "sent":
+            self.entered[live["sid"]] = time.time()
             s.update(state="sent", note="")
+        elif got == "mixed":
+            self._fail(s, "Du texte a été tapé dans sa fenêtre au même moment. Les deux textes y"
+                          " sont, pas envoyés : ouvre la conversation pour les trier.")
         elif got == "stuck":
             self._fail(s, "Le texte n'a pas pu être vérifié dans sa fenêtre. Il y est peut-être"
                           " écrit sans être envoyé : ouvre la conversation pour regarder.")
@@ -660,24 +688,46 @@ if sys.platform == "win32":
     _k.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
                                               ctypes.POINTER(wintypes.DWORD))
     _k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    _k.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.c_void_p,) * 4
     for _f in (_u.IsIconic, _u.SetForegroundWindow, _u.GetDpiForWindow):
         _f.argtypes = (wintypes.HWND,)
 
 
-def is_claude(pid):
-    """Is this pid alive, and is it Claude Code? Windows gives old numbers to new programs."""
+# An update of Claude Code renames the program of the sessions that are open.
+_CLAUDE = re.compile(r"(?:claude|node)\.exe|claude\.exe\.old\.\d+\.\d+", re.I)
+
+
+def _process(pid):
+    """(program name, start time as Windows counts it) of a live process, else None."""
     h = _k.OpenProcess(0x1000, False, pid)
     if not h:
-        return False
+        return None
     try:
         code, size = wintypes.DWORD(), wintypes.DWORD(1024)
-        path = ctypes.create_unicode_buffer(1024)
+        path, times = ctypes.create_unicode_buffer(1024), (ctypes.c_ulonglong * 4)()
         _k.GetExitCodeProcess(h, ctypes.byref(code))
+        if code.value != 259:
+            return None
         _k.QueryFullProcessImageNameW(h, 0, path, ctypes.byref(size))
-        return code.value == 259 and os.path.basename(path.value).lower() in (
-            "claude.exe", "node.exe")
+        ok = _k.GetProcessTimes(h, *(ctypes.byref(times, 8 * i) for i in range(4)))
+        return os.path.basename(path.value), times[0] if ok else None
     finally:
         _k.CloseHandle(h)
+
+
+def is_alive(pid, start=None):
+    """Is this the process that wrote `start` (procStart) in its session file? Windows gives
+    old numbers to new programs. Without `start`, only its name can tell."""
+    got = _process(pid)
+    if not got:
+        return False
+    return str(got[1]) == str(start) if start else bool(_CLAUDE.fullmatch(got[0]))
+
+
+def is_claude(pid, start=None):
+    """The same, and its program is Claude Code: the only kind of window to type into."""
+    got = _process(pid)
+    return bool(got and _CLAUDE.fullmatch(got[0]) and (not start or str(got[1]) == str(start)))
 
 
 def confirm_native(text, owner=None, title="Second brain : fusion d'une PR"):

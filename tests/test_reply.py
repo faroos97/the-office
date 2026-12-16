@@ -100,7 +100,27 @@ class Typing(unittest.TestCase):
         def key():
             s.text, s.at = s.text + "x", s.at + 1
         s.on_paste = key
-        self.assertEqual((type_into(s), s.sent), ("stuck", []))
+        self.assertEqual((type_into(s), s.sent), ("mixed", []))
+
+    def test_a_reading_in_the_middle_of_a_redraw(self):
+        """One wrong frame, at any moment, neither stops nor sends anything."""
+        for bad in range(12):
+            s, n, read = Screen(), [0], Screen.read
+
+            def torn():
+                n[0] += 1
+                return (["x"], 0, 0) if n[0] == bad else read(s)
+            s.read = torn
+            self.assertEqual((type_into(s), len(s.sent)), ("sent", 1), bad)
+
+    def test_the_same_answer_already_there_is_not_typed_twice(self):
+        s = Screen("Oui, à ta question : « on part ? ».")
+        self.assertEqual((type_into(s), s.keys), ("sent", ["\r"]))
+
+    def test_a_paste_that_never_arrives_is_tried_again_later(self):
+        s = Screen()
+        s.write = lambda text, vk=0: setattr(s, "ghost", "une suggestion")
+        self.assertEqual((type_into(s), s.sent), ("busy", []))
 
     def test_a_permission_that_appears_meanwhile(self):
         s = Screen()
@@ -148,6 +168,7 @@ class Answer(Base):
         super().setUp()
         self.paths = {s: os.path.join(self.dir, s + ".jsonl") for s in ("agent", "boss")}
         self.status = {"agent": "idle", "boss": "idle"}
+        self.since, self.twins = None, 0
         for sid in self.paths:
             self.says(sid, "Voilà.\nÉTAT : QUESTION : " + self.QUESTION)
         for name, value in (("transcript_of", self.paths.get), ("find_session", self.find)):
@@ -164,7 +185,8 @@ class Answer(Base):
 
     def find(self, sid, title=None):
         return self.status.get(sid) and {"pid": 1 if sid == "agent" else 2, "sid": sid,
-                                         "status": self.status[sid]}
+                                         "status": self.status[sid], "twins": self.twins,
+                                         "since": self.since or time.time() + 1}
 
     def line(self, sid, kind, text):
         with open(self.paths[sid], "a", encoding="utf-8") as f:
@@ -227,6 +249,34 @@ class Answer(Base):
         self.status["agent"] = "idle"
         self.s.pump()
         self.assertEqual(len(self.typed), 1)
+
+    def test_one_window_one_answer_at_a_time(self):
+        with brain.connect() as c:
+            more = [brain.add(c, "blocage", "chose %d" % i, "manuel") for i in range(2)]
+        nums = [self.b] + more
+        for n, seen in zip(nums, ("essayer", "chose 0", "chose 1")):
+            self.assertTrue(self.reply("fait", num=n, seen=seen)["ok"])
+        self.status["boss"] = "busy"
+        self.s.pump()
+        self.assertIn("Q%d" % self.b, self.s.sends[more[0]]["note"])
+        self.status["boss"], self.since = "idle", time.time() - 5
+        for _ in range(4):                       # the file still shows the idle from before
+            self.s.pump()
+        self.assertEqual((len(self.typed), self.state(self.b)), (1, "received"))
+        self.assertIn("précédente", self.s.sends[more[0]]["note"])
+        self.since = None                        # it took that answer and is at rest again
+        for i in range(3):
+            self.s.pump()
+            self.assertLessEqual([self.state(n) for n in nums].count("sent"), 1)
+        for _ in range(3):
+            self.s.pump()
+        self.assertEqual(["« %s »" % t in m for t, (_, m) in
+                          zip(("essayer", "chose 0", "chose 1"), self.typed)], [True] * 3)
+        self.assertEqual(len(self.typed), 3)
+
+    def test_two_windows_are_shown_on_the_card(self):
+        self.twins = 1
+        self.assertEqual(self.s.refresh()["items"]["questions"][0]["twins"], 1)
 
     def test_a_question_that_changed_is_not_answered(self):
         self.status["agent"] = "busy"

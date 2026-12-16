@@ -279,6 +279,7 @@ function answer(x){
  if(s&&s.state==="failed")h+='<div class="why" role="alert"><b>Pas envoyée.</b> '+esc(s.note)+' Ton texte est gardé.</div>';
  else if(x.draft&&!s)h+='<p class="warn">Ce texte n\'a pas été envoyé. Envoie-le, ou change-le.</p>';
  if(x.moved)return h+'<p class="warn">'+to+' est passé à autre chose depuis cette question. Le widget ne peut plus y répondre.</p>'+(v?'<p>Ton texte : « '+esc(v)+' »</p>':"")+err("q"+n)+'<div class="acts">'+late+'</div><p class="links">'+talk+'<br>'+off+'</p>';
+ if(x.twins)h+='<p class="warn">Cette conversation est ouverte dans '+(x.twins+1)+' fenêtres. Ta réponse part seulement dans la plus récente. Ferme l\'autre toi-même.</p>';
  h+='<p class="to">'+(q?"Ta réponse part à : ":"Envoyé à : ")+'<b>'+to+'</b></p>';
  if(q&&x.yes_no)h+='<div class="yn"><button class="b go" data-do="reply" data-how="oui"'+at+'>Oui</button><button class="b go no" data-do="reply" data-how="non"'+at+'>Non</button></div>';
  h+='<label>'+(q?(x.yes_no?"Ou écris ta réponse à ":"Écris ta réponse à ")+to:"Commentaire pour "+to+" (facultatif)")+'<span class="say"><input class="ans" data-draft="a'+n+'" data-enter="'+(q?"texte":"fait")+'"'+at+' maxlength="450" value="'+esc(v||"")+'">'+(q?'<button class="b pri" data-do="reply" data-how="texte"'+at+'>Envoyer</button>':"")+'</span></label>'+err("q"+n)+

@@ -2,6 +2,8 @@
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -244,7 +246,7 @@ class Boss(Base):
 
     def test_open_is_shown_never_doubled(self):
         s = self.store(orchestrator={"session_id": self.sid, "title": "Chef"})
-        with mock.patch.object(widget, "is_claude", lambda pid: pid == 4242):
+        with mock.patch.object(widget, "is_claude", lambda pid, start: pid == 4242):
             self.live()
             self.start(s)
             self.live(sessionId="autre")        # same name under another id
@@ -253,8 +255,27 @@ class Boss(Base):
 
     def test_a_dead_pid_is_not_open(self):
         self.live()
-        with mock.patch.object(widget, "is_claude", lambda pid: False):
+        with mock.patch.object(widget, "is_claude", lambda pid, start: False):
             self.assertIsNone(widget.live_session(self.sid, "Chef"))
+
+    def test_renamed_program_gets_no_second_window(self):
+        s = self.store(orchestrator={"session_id": self.sid})
+        self.live(procStart="77")
+        for name in ("claude.exe.old.1797000000000.4242", "autre.exe"):
+            with mock.patch.object(widget, "_process", lambda pid: (name, 77)):
+                self.start(s)
+        self.assertEqual((self.shown, self.opened), ([4242, 4242], []))
+        with mock.patch.object(widget, "_process", lambda pid: ("claude.exe", 78)):
+            self.start(s)                       # the number went to another process
+        self.assertEqual(len(self.opened), 1)
+
+    def test_two_windows_the_latest_is_meant(self):
+        for i, (pid, at) in enumerate(((11, 5000), (12, 9000), (13, 7000))):
+            with open(os.path.join(widget.SESSIONS, "%d.json" % i), "w", encoding="utf-8") as f:
+                json.dump({"pid": pid, "sessionId": self.sid, "startedAt": at}, f)
+        with mock.patch.object(widget, "is_claude", lambda pid, start: True):
+            got = widget.find_session(self.sid)
+        self.assertEqual((got["pid"], got["twins"]), (12, 2))
 
     def test_double_click(self):
         s = self.store(orchestrator={"session_id": self.sid})
@@ -268,6 +289,39 @@ class Boss(Base):
     def test_nobody_known(self):
         self.assertIn("introuvable", self.start(self.store()))
         self.assertEqual(self.opened, [])
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows only")
+class Program(unittest.TestCase):
+    def test_names(self):
+        for name, ok in (("claude.exe", True), ("node.exe", True), ("Claude.EXE", True),
+                         ("claude.exe.old.1797000000000.4242", True),
+                         ("claude.exe.old", False), ("claude.exe.old.1.2.exe", False),
+                         ("claude.exe.old.a.2", False), ("xclaude.exe", False),
+                         ("node.exe.old.1.2", False), ("claude.exe.older.1.2", False)):
+            with mock.patch.object(widget, "_process", lambda pid: (name, 5)):
+                self.assertEqual(widget.is_claude(1), ok, name)
+                self.assertFalse(widget.is_claude(1, "6"), name)
+
+    def test_a_program_renamed_while_it_runs(self):
+        """A real process, renamed the way the updater does it."""
+        import office
+        with tempfile.TemporaryDirectory() as d:
+            exe = os.path.join(d, "claude.exe")
+            shutil.copy(os.path.join(os.environ["SystemRoot"], "System32", "PING.EXE"), exe)
+            p = subprocess.Popen([exe, "-n", "60", "127.0.0.1"], stdout=subprocess.DEVNULL,
+                                 creationflags=subprocess.CREATE_NO_WINDOW)
+            try:
+                start = widget._process(p.pid)[1]
+                os.rename(exe, exe + ".old.1797000000000.%d" % p.pid)
+                self.assertIn(".old.", widget._process(p.pid)[0])
+                self.assertTrue(widget.is_claude(p.pid, str(start)))
+                self.assertFalse(widget.is_claude(p.pid, str(start + 1)))
+                self.assertTrue(office._pid_alive(p.pid))
+            finally:
+                p.kill()
+                p.wait()
+            self.assertFalse(widget.is_claude(p.pid, str(start)))
 
 
 class Resume(Base):
