@@ -403,6 +403,7 @@ class Window(unittest.TestCase):
                 self.at[:] = x, y, w, h
         u.SetWindowPos.side_effect = put
         for p in (mock.patch.object(widget, "_u", u),
+                  mock.patch.object(widget.phone, "Phone"),
                   mock.patch.object(widget, "work_area", lambda corner=None: (0, 0, 1920, 1040)),
                   mock.patch.object(widget.Pane, "hwnd", 1),
                   mock.patch.object(widget.Pane, "rect", lambda p: tuple(self.at))):
