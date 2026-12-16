@@ -317,7 +317,9 @@ class Program(unittest.TestCase):
                 self.assertIn(".old.", widget._process(p.pid)[0])
                 self.assertTrue(widget.is_claude(p.pid, str(start)))
                 self.assertFalse(widget.is_claude(p.pid, str(start + 1)))
-                self.assertTrue(office._pid_alive(p.pid))
+                # test_status sets another name for the whole process.
+                with mock.patch.object(office, "_PROCESS_NAME", "claude"):
+                    self.assertTrue(office._pid_alive(p.pid))
             finally:
                 p.kill()
                 p.wait()
