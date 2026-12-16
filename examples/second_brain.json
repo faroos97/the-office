@@ -1,26 +1,51 @@
 {
   "repos": [
-    {"repo": "exemple/outils", "aliases": ["outils"], "method": "squash"},
-    {"repo": "exemple/site", "aliases": ["site"], "method": "squash"}
+    {
+      "repo": "exemple/outils",
+      "aliases": [
+        "outils"
+      ],
+      "method": "squash"
+    },
+    {
+      "repo": "exemple/site",
+      "aliases": [
+        "site"
+      ],
+      "method": "squash"
+    }
   ],
   "backup_dir": "D:/Sauvegardes/the-office",
-  "exclude_folders": ["COURS"],
-  "departments": [
+  "exclude_folders": [
+    "COURS"
+  ],
+  "center": "direction",
+  "orchestrator": {
+    "title": "Mon orchestrateur",
+    "session_id": ""
+  },
+  "rules": [
     {
-      "id": "strategie", "label": "Stratégie", "lead": "Chef stratégie",
-      "words": ["stratégie", "plan"],
-      "folders": ["strategie"]
+      "dept": "acquisition",
+      "topic": "Infolettre",
+      "words": [
+        "infolettre"
+      ],
+      "prs": [
+        "exemple/outils:infolettre*"
+      ]
     },
     {
-      "id": "site", "label": "Site", "lead": "Chef du site",
-      "words": ["site"],
-      "folders": ["site"],
-      "prs": ["exemple/site"]
-    },
-    {
-      "id": "relances", "label": "Relances", "lead": "Chef relances",
-      "words": ["relance", "relances"],
-      "prs": ["exemple/outils:relances*", "exemple/outils:docs/relances-*"]
+      "dept": "atelier",
+      "words": [
+        "site"
+      ],
+      "folders": [
+        "site"
+      ],
+      "prs": [
+        "exemple/site"
+      ]
     }
   ]
 }

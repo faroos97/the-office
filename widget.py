@@ -22,6 +22,8 @@ import glob
 import hashlib
 import json
 import os
+import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -40,6 +42,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = os.path.join(HERE, "widget.html")
 LOG = os.path.join(HERE, "widget.log")
 PROJECTS = os.path.join(os.path.expanduser("~"), ".claude", "projects")
+SESSIONS = os.path.join(os.path.expanduser("~"), ".claude", "sessions")
+MODES = ("default", "acceptEdits", "plan", "auto")   # never a mode that skips permissions
+START_WAIT = 90              # seconds a window we just opened has to show up
 TICK = 4                     # seconds between two readings of the board
 PR_EVERY = 120               # seconds between two readings of GitHub
 CONFIRM_MAX = 120            # a confirmation left open longer is refused
@@ -60,7 +65,67 @@ def transcript_of(sid):
     return max(found, key=os.path.getmtime) if found else None
 
 
+# ---------------------------------------------------------------- the floor manager
+def live_session(sid, title=None):
+    """The pid of an open Claude Code session, by its id or else by its exact name, from
+    the files Claude Code itself keeps. Needs no server. None when it is not open."""
+    named = None
+    for path in glob.glob(os.path.join(SESSIONS, "*.json")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                s = json.load(f)
+            pid = int(s["pid"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        same = bool(sid) and s.get("sessionId") == sid
+        if (same or (title and s.get("name") == title)) and is_claude(pid):
+            if same:
+                return pid
+            named = pid
+    return named
+
+
+def last_settings(path):
+    """(model, permission mode) a session was last used with, read from its transcript."""
+    model = mode = None
+    with open(path, "rb") as f:
+        f.seek(max(0, os.path.getsize(path) - 4_000_000))
+        for line in f.read().decode("utf-8", "replace").splitlines():
+            if '"permissionMode"' not in line and '"assistant"' not in line:
+                continue
+            with contextlib.suppress(ValueError, AttributeError):
+                d = json.loads(line)
+                mode = d.get("permissionMode") or mode
+                if d.get("type") == "assistant":
+                    got = (d.get("message") or {}).get("model")
+                    model = got if str(got).startswith("claude") else model
+    return model, mode
+
+
+def resume_command(sid, title, model, mode):
+    """(arguments, folder, window name) that reopen a session: the same conversation, the
+    same model and the same permission mode. A mode that skips permissions is dropped."""
+    import models
+    import office
+    folder, path = office._transcript_cwd(sid)
+    if not path or not folder or not os.path.isdir(folder):
+        return None
+    was = last_settings(path)
+    model, mode = model or was[0], mode or was[1]
+    name = models.short_name(title or "Orchestrateur")
+    args = [office._claude_bin(), "--resume", sid, "--name", name]
+    if model and models.valid_model(model):
+        args += ["--model", model]
+    if mode in MODES:
+        args += ["--permission-mode", mode]
+    return args, folder, name
+
+
 # ---------------------------------------------------------------- the data
+def slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", tree._key(text)).strip("-")
+
+
 class Store:
     """Reads everything the page shows. `run` is gh, replaced in the tests."""
 
@@ -72,27 +137,33 @@ class Store:
         self.repos = [r for r in self.repos if isinstance(r, str) and prs.valid(r, 1)]
         self.source = self.cfg.get("source_dir") or HERE
         self.base = "http://127.0.0.1:%d" % int(port or self.cfg.get("port") or 8741)
-        self.departments = self._departments()
+        self.departments, self.rules = [], []
+        self.read_departments()
         self.open = {}           # (repo, number) -> pull request
         self.past = {}           # (repo, number) -> MERGED | CLOSED, as GitHub answered
         self.pr_error, self.pr_at = {}, 0
         self.board, self.board_at = None, 0
         self.lock, self.merging = threading.RLock(), threading.Lock()
         self.snapshot, self.rev = {}, ""
+        self.starting, self.launched = threading.Lock(), 0
 
-    def _departments(self):
-        out = []
-        known = tree.load_departments(brain.CONFIG)["departments"]
-        raw = {d.get("label"): d for d in self.cfg.get("departments") or []
-               if isinstance(d, dict)}
-        if "departments" in self.cfg and not known:      # settings given directly (tests)
-            known = [dict({k: [] for k in ("includes", "agents", "words", "folders")}, **d)
-                     for d in raw.values()]
-        for d in known:
-            more = raw.get(d["label"], {})
-            out.append(dict(d, prs=[str(p) for p in more.get("prs") or []],
-                            lead=str(more.get("lead") or "Chef")[:60]))
-        return out
+    def read_departments(self):
+        """The departments come from The Office's own departments.json and nowhere else.
+        second_brain.json only adds rules: what belongs to a department, or to a topic
+        inside it ("topic"), which has no lead of its own."""
+        known = tree.load_departments(os.path.join(self.source, "departments.json"))
+        self.departments, rules = known["departments"], []
+        ids = {d["id"] for d in self.departments}
+        for r in self.cfg.get("rules") or []:
+            if not isinstance(r, dict) or r.get("dept") not in ids:
+                log("rule ignored, unknown department: %s" % str(r)[:120])
+                continue
+            topic = str(r.get("topic") or "")[:40]
+            rules.append(dict(
+                {k: [str(v) for v in r.get(k) or []] for k in ("words", "folders", "prs")},
+                id=r["dept"] + ("/" + slug(topic) if topic else ""), topic=topic,
+                agents=[], includes=[]))
+        self.rules = sorted(rules, key=lambda r: not r["topic"])     # the precise one first
 
     # -------- readings
     def read_board(self):
@@ -105,9 +176,10 @@ class Store:
 
     def read_prs(self):
         now = time.time()
+        self.read_departments()
         for repo in self.repos:
             try:
-                got = [prs.shape(raw, repo, now, self.departments)
+                got = [prs.shape(raw, repo, now, self.rules)
                        for raw in prs.fetch_all(repo, self.run)]
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
                 self.pr_error[repo] = prs.clean(e)
@@ -173,13 +245,23 @@ class Store:
             said = tree.declared(transcripts.facts(path)["text"]) if path else None
             out.append({"name": r["name"], "sid": r.get("session_id"), "closed": r["closed"],
                         "said": said[1] if said else None, "kind": said[0] if said else None,
-                        "alive": bool(path), "dept": self.place(r["name"], r.get("session_id"),
-                                                                r.get("cwd"))})
+                        "alive": bool(path),
+                        **self.where(self.place(r["name"], r.get("session_id"),
+                                                r.get("cwd")))})
         return out
 
     def place(self, title, sid, cwd):
-        got = tree.department_of(title, sid, cwd, self.departments)
-        return prs.UNSORTED if got == tree.NO_TEAM else got
+        """"department", "department/topic" or unsorted. An agent the file names wins."""
+        team = tree.department_of(title, sid, cwd, self.departments)
+        rule = tree.department_of(title, sid, cwd, self.rules)
+        if rule != tree.NO_TEAM and team in (tree.NO_TEAM, rule.partition("/")[0]):
+            return rule
+        return prs.UNSORTED if team == tree.NO_TEAM else team
+
+    @staticmethod
+    def where(place):
+        dept, _, topic = place.partition("/")
+        return {"dept": dept, "topic": topic}
 
     def cards(self, refs):
         """The pull requests of a question. A number without a repository is matched to
@@ -198,12 +280,12 @@ class Store:
 
     def item_dept(self, x):
         """By its own label, else its pull requests when all agree, else its agent."""
-        ids = {d["id"] for d in self.departments}
-        if x["dept"] in ids:
-            return x["dept"]
+        for known in [d["id"] for d in self.departments] + [r["id"] for r in self.rules]:
+            if x["dept"] and x["dept"] in (known, known.partition("/")[2]):
+                return known
         got = {self.open[(r, n)]["dept"] for r, n in x["refs"] if (r, n) in self.open}
-        if len(got) == 1:
-            return got.pop()
+        if len({g.partition("/")[0] for g in got}) == 1:
+            return got.pop() if len(got) == 1 else got.pop().partition("/")[0]
         return self.place(x["agent"], x["session_id"], x["cwd"]) \
             if x["origin"] == "agent" and not got else prs.UNSORTED
 
@@ -217,9 +299,9 @@ class Store:
             boss_sid = brain.get_meta(conn, "brain:manager")
         for group in items.values():
             for x in group:
-                x["dept"], x["cards"] = self.item_dept(x), self.cards(x["refs"])
+                x.update(self.where(self.item_dept(x)), cards=self.cards(x["refs"]))
                 x.pop("cwd")
-        agents, boss = [], {"sid": boss_sid, "here": False}
+        agents, boss = [], {"here": False}
         for a in (self.board or {}).get("agents") or []:
             got = {"sid": a["session_id"], "title": a.get("title") or a.get("name"),
                    "status": a.get("status"), "question": a.get("question"),
@@ -228,22 +310,74 @@ class Store:
             if a.get("is_manager"):
                 boss = dict(got, here=True)
             else:
-                agents.append(dict(got, dept=self.place(got["title"], got["sid"],
-                                                        a.get("cwd"))))
+                agents.append(dict(got, **self.where(self.place(got["title"], got["sid"],
+                                                                a.get("cwd")))))
+        sid, title = self.boss_id(boss_sid)
+        if not boss["here"]:
+            boss["here"] = bool(live_session(sid, title))
+        boss.update(sid=sid, known=bool(sid), starting=not boss["here"]
+                    and now - self.launched < START_WAIT)
         with self.lock:
-            pulls = [dict(p, wait=waits[k] if brain.postponed(waits.get(k), now) else None,
+            pulls = [dict(p, **self.where(p["dept"]), wait=waits[k] if brain.postponed(waits.get(k), now) else None,
                           blockers=prs.blockers(p, now))
                      for k, p in sorted(self.open.items(), key=lambda kv: kv[1]["opened"],
                                         reverse=True)]
         data = {"items": items, "prs": pulls, "repos": self.repos, "pr_error": self.pr_error,
                 "pr_at": self.pr_at, "board": self.board is not None, "agents": agents,
                 "boss": boss, "closed": self.closed_agents(),
-                "departments": [{k: d[k] for k in ("id", "label", "lead")}
-                                for d in self.departments]}
+                "center": str(self.cfg.get("center") or "direction"),
+                "departments": [
+                    {"id": d["id"], "label": d["label"],
+                     "to_create": any(tree._key(t).startswith("chef") for t in d["to_create"]),
+                     "topics": list({r["id"]: {"id": r["id"].partition("/")[2],
+                                               "label": r["topic"]}
+                                     for r in self.rules if r["topic"]
+                                     and r["id"].startswith(d["id"] + "/")}.values())}
+                    for d in self.departments]}
         rev = hashlib.sha1(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
         with self.lock:
             self.snapshot, self.rev = data, rev
         return data
+
+    # -------- the floor manager
+    def boss_id(self, seen=None):
+        """(session id, title): the local setting, else the last manager the board named."""
+        own = self.cfg.get("orchestrator")
+        own = own if isinstance(own, dict) else {}
+        return own.get("session_id") or seen, own.get("title")
+
+    def start_boss(self, show, launch=None):
+        """Bring the floor manager's window to the front, or reopen its conversation when
+        it is closed. Never a second window: one click at a time, and a window that was
+        just opened gets time to report. None when done, else what to tell the operator."""
+        if not self.starting.acquire(blocking=False):
+            return "L'orchestrateur est déjà en train de s'ouvrir."
+        try:
+            with brain.connect() as conn:
+                sid, title = self.boss_id(brain.get_meta(conn, "brain:manager"))
+            pid = live_session(sid, title)
+            if pid:
+                return show(pid)
+            if time.time() - self.launched < START_WAIT:
+                return "L'orchestrateur est déjà en train de s'ouvrir."
+            own = self.cfg.get("orchestrator") or {}
+            got = resume_command(sid, title, own.get("model"), own.get("permission_mode")) \
+                if sid else None
+            if not got:
+                return "La conversation de l'orchestrateur est introuvable sur ce PC." \
+                       " Vérifie « orchestrator » dans second_brain.json."
+            args, folder, name = got
+            if launch is None:
+                import office
+                launch = office._launch
+            log("orchestrator: resume %s" % sid)
+            launch(args, folder, name)
+            self.launched = time.time()
+            return None
+        except OSError as e:
+            return "La fenêtre n'a pas pu s'ouvrir : %s" % prs.clean(e)
+        finally:
+            self.starting.release()
 
     # -------- merging, one at a time
     def merge(self, repo, number, sha, confirm):
@@ -262,7 +396,7 @@ class Store:
 
     def _merge(self, repo, number, sha, confirm):
         pr = prs.shape(prs.fetch_one(repo, number, self.run), repo, time.time(),
-                       self.departments)
+                       self.rules)
         with self.lock:
             if pr["state"] == "OPEN":
                 self.open[(repo, number)] = pr
@@ -310,10 +444,30 @@ if sys.platform == "win32":
     _u.MessageBoxW.argtypes = (wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT)
     _u.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND) + (ctypes.c_int,) * 4 \
         + (wintypes.UINT,)
-    _k.CreateMutexW.restype = wintypes.HANDLE
+    _k.CreateMutexW.restype = _k.OpenProcess.restype = wintypes.HANDLE
+    _k.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    _k.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                              ctypes.POINTER(wintypes.DWORD))
+    _k.CloseHandle.argtypes = (wintypes.HANDLE,)
     for _f in (_u.IsIconic, _u.SetForegroundWindow, _u.GetDpiForWindow):
         _f.argtypes = (wintypes.HWND,)
 _console = threading.Lock()
+
+
+def is_claude(pid):
+    """Is this pid alive, and is it Claude Code? Windows gives old numbers to new programs."""
+    h = _k.OpenProcess(0x1000, False, pid)
+    if not h:
+        return False
+    try:
+        code, size = wintypes.DWORD(), wintypes.DWORD(1024)
+        path = ctypes.create_unicode_buffer(1024)
+        _k.GetExitCodeProcess(h, ctypes.byref(code))
+        _k.QueryFullProcessImageNameW(h, 0, path, ctypes.byref(size))
+        return code.value == 259 and os.path.basename(path.value).lower() in (
+            "claude.exe", "node.exe")
+    finally:
+        _k.CloseHandle(h)
 
 
 def confirm_native(text, owner=None):
@@ -359,8 +513,8 @@ def work_area():
     return r.left, r.top, r.right, r.bottom
 
 
-SIZES = {"fold": (320, 44), "compact": (320, 396), "bar": (400, 0),
-         "moi": (1620, 900), "ent": (1690, 872)}
+SIZES = {"fold": (344, 44), "compact": (344, 424), "bar": (430, 0),
+         "moi": (1610, 846), "ent": (1780, 846)}
 
 
 def geometry(fmt, view, corner, area, scale=1.0):
@@ -452,6 +606,11 @@ class Bridge:
     def open_session(self, sid):
         return self._app.open_session(sid)
 
+    def start_boss(self):
+        got = self._app.store.start_boss(show_terminal)
+        self._app.wake()
+        return got
+
     def settle(self, num, answer):
         return self._app.write(lambda c: brain.close(c, int(num), "clic", answer))
 
@@ -490,11 +649,11 @@ class App:
         import webview
         pane = Pane(self, key, view)
         with open(PAGE, encoding="utf-8") as f:
-            page = f.read()
+            page = f.read().replace("@@NONCE@@", secrets.token_hex(16))
         pane.window = webview.create_window(
             "Second brain" if view == "moi" else "Second brain, entreprise", html=page,
             js_api=Bridge(pane), frameless=True, easy_drag=False, on_top=True, shadow=True,
-            width=336, height=435, background_color="#F3F4F0", text_select=True)
+            width=336, height=435, min_size=(200, 40), background_color="#F3F4F0", text_select=True)
         pane.window.events.shown += lambda: self._shown(pane)
         pane.window.events.closed += lambda: self._closed(pane)
         self.panes.append(pane)

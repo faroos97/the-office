@@ -176,21 +176,25 @@ def describe(body):
 
 # ---------------------------------------------------------------- which department
 def department(repo, files, departments):
-    """(department id, basis). Path rules first ("owner/name:folder/*"): the department
-    that holds more than half of the files any rule matches. Then the one that takes the
+    """(id, basis), the id being "department" or "department/topic". Path rules first
+    ("owner/name:folder/*"): the department that holds more than half of the files any rule
+    matches, and its topic when one holds more than half too. Then the one that takes the
     whole repository ("owner/name"). Otherwise unsorted; the title is never read."""
-    votes = {}
+    votes, topics = {}, {}
     for path in files:
         hit = {d["id"] for d in departments for rule in d.get("prs") or []
                if rule.startswith(repo + ":")
                and fnmatch.fnmatchcase(path, rule[len(repo) + 1:])}
-        if len(hit) == 1:
-            d = hit.pop()
+        if len({h.partition("/")[0] for h in hit}) == 1:
+            full = hit.pop() if len(hit) == 1 else ""
+            d = (full or hit.pop()).partition("/")[0]
             votes[d] = votes.get(d, 0) + 1
+            topics[full] = topics.get(full, 0) + 1
     total = sum(votes.values())
     for d, n in votes.items():
         if n * 2 > total:
-            return d, "%d des %d fichiers reconnus" % (n, total)
+            topic = [t for t, k in topics.items() if t.startswith(d + "/") and k * 2 > total]
+            return (topic or [d])[0], "%d des %d fichiers reconnus" % (n, total)
     whole = [d["id"] for d in departments if repo in (d.get("prs") or [])]
     if len(whole) == 1 and not votes:
         return whole[0], "tout le dépôt"
