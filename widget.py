@@ -15,6 +15,11 @@ confirmed in a native Windows dialog that names the repository, the number and t
 and sent with --match-head-commit on the version that was displayed. Never --admin.
 What this cannot prevent: a program running under the same Windows account can use `gh`
 by itself, or click for the operator. Only a separate account or a GitHub branch rule can.
+
+Answering a question works the same way: a click here, then reply.py types the answer into
+the console of the session that asked. An answer that has to wait is held in memory only.
+Its text is also kept in office.db so that it is never lost, but nothing is ever sent from
+there: after a restart the operator has to click again.
 """
 import contextlib
 import ctypes
@@ -35,6 +40,7 @@ from ctypes import wintypes
 
 import brain
 import prs
+import reply
 import transcripts
 import tree
 
@@ -66,9 +72,10 @@ def transcript_of(sid):
 
 
 # ---------------------------------------------------------------- the floor manager
-def live_session(sid, title=None):
-    """The pid of an open Claude Code session, by its id or else by its exact name, from
-    the files Claude Code itself keeps. Needs no server. None when it is not open."""
+def find_session(sid, title=None):
+    """{"pid", "sid", "status"} of an open Claude Code session, by its id or else by its
+    exact name, from the files Claude Code itself keeps. Needs no server. None when it is
+    not open. `status` is idle, busy or waiting (a permission or another prompt)."""
     named = None
     for path in glob.glob(os.path.join(SESSIONS, "*.json")):
         try:
@@ -79,10 +86,16 @@ def live_session(sid, title=None):
             continue
         same = bool(sid) and s.get("sessionId") == sid
         if (same or (title and s.get("name") == title)) and is_claude(pid):
+            got = {"pid": pid, "sid": s.get("sessionId"), "status": s.get("status")}
             if same:
-                return pid
-            named = pid
+                return got
+            named = got
     return named
+
+
+def live_session(sid, title=None):
+    got = find_session(sid, title)
+    return got and got["pid"]
 
 
 def last_settings(path):
@@ -146,6 +159,9 @@ class Store:
         self.lock, self.merging = threading.RLock(), threading.Lock()
         self.snapshot, self.rev = {}, ""
         self.starting, self.launched = threading.Lock(), 0
+        self.sends, self.replying = {}, threading.Lock()     # answers on their way, by number
+        self.type = reply.send
+        self.refused, self.scopes = {}, None     # (repo, number) -> version GitHub refused
 
     def read_departments(self):
         """The departments come from The Office's own departments.json and nowhere else.
@@ -189,6 +205,9 @@ class Store:
                 self.open = {k: v for k, v in self.open.items() if k[0] != repo}
                 self.open.update({(repo, p["number"]): p for p in got})
         self.pr_at = now
+        if any(p["workflow"] for p in self.open.values()):
+            with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+                self.scopes = prs.scopes(self.run)
         self.settle()
 
     def settle(self):
@@ -206,6 +225,7 @@ class Store:
                     self.past[(repo, n)] = state
         with brain.connect() as conn:
             brain.pr_facts(conn, {**self.past, **dict.fromkeys(self.open, "OPEN")}, self.names)
+            brain.regroup(conn)
 
     def capture(self):
         """Put what the agents' last answers say into the list. The hook does the same at
@@ -297,9 +317,19 @@ class Store:
             waits = {(r["repo"], r["number"]): r["until"]
                      for r in conn.execute("SELECT * FROM brain_pr_wait")}
             boss_sid = brain.get_meta(conn, "brain:manager")
+            drafts = {r["key"]: r["value"] for r in conn.execute(
+                "SELECT key, value FROM meta WHERE key LIKE 'brain:draft:%'")}
+        # one waiting line: a question counts the same whoever asks it
+        items["questions"] = sorted(items["questions"] + items.pop("autres"), key=lambda x: (
+            not x["remind"], x["old"], -x["last_asked"]))
         for group in items.values():
             for x in group:
-                x.update(self.where(self.item_dept(x)), cards=self.cards(x["refs"]))
+                x.update(self.where(self.item_dept(x)), cards=self.cards(x["refs"]),
+                         draft=drafts.get("brain:draft:%d" % x["num"], ""))
+                send = self.sends.get(x["num"])
+                x["send"] = send and {k: send[k] for k in ("state", "note", "say", "to")}
+                if x["state"] == "open":
+                    x.update(self.answerable(x, boss_sid))
                 x.pop("cwd")
         agents, boss = [], {"here": False}
         for a in (self.board or {}).get("agents") or []:
@@ -319,7 +349,10 @@ class Store:
                     and now - self.launched < START_WAIT)
         with self.lock:
             pulls = [dict(p, **self.where(p["dept"]), wait=waits[k] if brain.postponed(waits.get(k), now) else None,
-                          blockers=prs.blockers(p, now))
+                          blockers=prs.blockers(p, now),
+                          on_github=self.refused.get(k) == p["sha"],
+                          no_right=p["workflow"] and self.scopes is not None
+                          and "workflow" not in self.scopes)
                      for k, p in sorted(self.open.items(), key=lambda kv: kv[1]["opened"],
                                         reverse=True)]
         data = {"items": items, "prs": pulls, "repos": self.repos, "pr_error": self.pr_error,
@@ -379,6 +412,178 @@ class Store:
         finally:
             self.starting.release()
 
+    # -------- answering
+    def target(self, x, seen=None):
+        """Who gets the answer: the agent that asked, else the floor manager. An item added
+        by hand carries the id of whoever typed it, which says nothing about who waits."""
+        if x["origin"] == "agent":
+            return {"sid": x["session_id"], "title": None, "to": x["agent"] or "Cet agent"}
+        sid, title = self.boss_id(seen)
+        return {"sid": sid, "title": title, "to": "Orchestrateur"}
+
+    @staticmethod
+    def last_answer(sid, question):
+        """(last answer of a session, does it still end on this question)"""
+        text = transcripts.facts(transcript_of(sid))["text"] or ""
+        said = tree.declared(text)
+        return text, bool(said) and said[0] == "question" and transcripts.plain(
+            " ".join(said[1].split()))[:brain.TEXT_MAX] == question
+
+    def answerable(self, x, seen):
+        who = self.target(x, seen)
+        got = {"to": who["to"], "yes_no": False, "said": "", "moved": False, "confirm": False}
+        if x["kind"] == "question":
+            text, now = self.last_answer(who["sid"], x["text"])
+            got.update(yes_no=reply.yes_no(x["text"]), confirm=reply.risky(x["text"]),
+                       moved=x["origin"] == "agent" and not now,
+                       said=("…" if len(text) > 6000 else "") + text[-6000:]
+                       if now or x["origin"] == "agent" else "")
+        return got
+
+    def _item(self, num):
+        with brain.connect() as conn:
+            r = conn.execute("SELECT * FROM brain_items WHERE num=?", (num,)).fetchone()
+            return dict(r) if r else None, brain.get_meta(conn, "brain:manager")
+
+    def reply(self, num, seen, how, text, confirm):
+        """Take one answer to send, after a click. `seen` is the question as it was shown.
+        `confirm(text)` is asked when the subject is sensitive. {"ok", "text"}"""
+        if not isinstance(num, int) or how not in ("oui", "non", "texte", "fait"):
+            return {"ok": False, "text": "Cette réponse n'est pas valide."}
+        if not self.replying.acquire(blocking=False):
+            return {"ok": False, "text": "Une réponse est déjà en train de partir."}
+        try:
+            return self._reply(num, seen, how, " ".join(str(text or "").split()), confirm)
+        finally:
+            self.replying.release()
+
+    def _reply(self, num, seen, how, text, confirm):
+        def no(why):
+            return {"ok": False, "text": why}
+        x, boss = self._item(num)
+        if self.sends.get(num, {}).get("state") in ("waiting", "typing", "sent"):
+            return no("Cette réponse est déjà en route.")
+        if not x or x["state"] != "open" or x["text"] != seen:
+            return no("Cette question a changé depuis l'affichage. Relis la fiche.")
+        question = x["kind"] == "question"
+        if text == {"oui": "Oui", "non": "Non", "fait": "C'est fait"}.get(how):
+            text = ""                        # the kept draft of the very same button
+        if how != "fait" and not question or how in ("oui", "non") and not reply.yes_no(seen):
+            return no("Cette réponse ne va pas avec cet élément.")
+        if how == "texte" and not reply.one_line(text):
+            return no("Écris d'abord ta réponse.")
+        if len(text) > reply.SAY_MAX:
+            return no("Ta réponse dépasse %d caractères. Raccourcis-la, ou ouvre la"
+                      " conversation." % reply.SAY_MAX)
+        who = self.target(x, boss)
+        if not who["sid"]:
+            return no("La conversation de l'orchestrateur est inconnue sur ce PC.")
+        if x["origin"] == "agent" and not self.last_answer(who["sid"], seen)[1]:
+            return no("Cet agent est passé à autre chose. Rien n'a été envoyé.")
+        message = reply.compose(how, x, text, numbered=x["origin"] != "agent")
+        if question and reply.risky(seen, text) and not confirm(
+                "Envoyer cette réponse ?\n\nÀ : %s\n\n%s\n\nOui (Yes) : elle part."
+                "\nNon (No) : rien ne part." % (prs.clean(who["to"], 80), message)):
+            return no("Rien n'a été envoyé. Ton texte est gardé.")
+        say = {"oui": "Oui", "non": "Non", "fait": "C'est fait"}.get(how, "")
+        say = ". ".join(p for p in (say, text) if p)
+        with brain.connect() as conn:
+            brain.set_meta(conn, "brain:draft:%d" % num, text or say)
+        self.sends[num] = dict(who, num=num, seen=seen, how=how, say=say, message=message,
+                               agent=x["origin"] == "agent", state="waiting", note="", at=0)
+        return {"ok": True, "text": "Réponse prise. Elle part dès que %s est au repos."
+                                    % prs.clean(who["to"], 60)}
+
+    def cancel(self, num):
+        """Take back an answer that has not left. Its text stays in the card."""
+        with self.replying:
+            if self.sends.get(num, {}).get("state") not in ("waiting", "failed"):
+                return False
+            self.sends.pop(num)
+            return True
+
+    def pump(self):
+        """Move every answer one step. True when something changed."""
+        before = [(s["state"], s["note"]) for s in self.sends.values()]
+        for s in list(self.sends.values()):
+            if s["state"] in ("waiting", "sent"):
+                with self.replying:          # not while a click or a cancel is handled
+                    if self.sends.get(s["num"]) is s:
+                        try:
+                            (self._send if s["state"] == "waiting" else self._check)(s)
+                        except OSError as e:
+                            if s["state"] == "typing":
+                                self._fail(s, "L'envoi s'est interrompu (%s). Regarde sa"
+                                              " fenêtre avant de recommencer." % prs.clean(e))
+                            else:
+                                s["note"] = "Sa fenêtre ne se lit pas pour le moment."
+        return before != [(s["state"], s["note"]) for s in self.sends.values()]
+
+    @staticmethod
+    def _fail(s, why):
+        s.update(state="failed", note=why)
+        log("reply Q%d: failed, %s" % (s["num"], why))
+
+    def _good(self, s):
+        """Is it still right to send: same open question, same session, at rest."""
+        x, _ = self._item(s["num"])
+        if not x or x["state"] != "open" or x["text"] != s["seen"] \
+                or s["agent"] and not self.last_answer(s["sid"], s["seen"])[1]:
+            return None
+        return find_session(s["sid"], s["title"])
+
+    def _send(self, s):
+        if any(o["state"] == "sent" and o["sid"] == s["sid"] for o in self.sends.values()):
+            s["note"] = "Une autre réponse vient de partir vers cette conversation."
+            return
+        live = find_session(s["sid"], s["title"])
+        if not live:
+            if not self._item(s["num"])[0] or self._item(s["num"])[0]["state"] != "open":
+                return self._fail(s, "Cet élément a été fermé entre-temps. Rien n'a été envoyé.")
+            s["note"] = "Sa fenêtre est fermée. La réponse partira quand elle sera rouverte."
+            return
+        if live["status"] != "idle":
+            s["note"] = {"busy": "Au travail. La réponse partira à la fin de son tour.",
+                         "waiting": "Sa fenêtre attend une permission ou un choix. Ouvre la"
+                                    " conversation pour y répondre : rien n'est envoyé là."}.get(
+                live["status"], "Sa fenêtre ne dit pas si elle est au repos.")
+            return
+        if not self._good(s):
+            return self._fail(s, "La question a changé entre-temps. Rien n'a été envoyé.")
+        path = transcript_of(live["sid"])
+        if not path:
+            s["note"] = "Sa conversation est introuvable sur ce PC."
+            return
+        s.update(state="typing", path=path, offset=os.path.getsize(path), at=time.time())
+
+        def still_good():
+            now = self._good(s)
+            return bool(now) and now["pid"] == live["pid"] and now["status"] == "idle"
+        got = self.type(live["pid"], s["message"], still_good)
+        log("reply Q%d to pid %s: %s" % (s["num"], live["pid"], got))
+        if got == "sent":
+            s.update(state="sent", note="")
+        elif got == "stuck":
+            self._fail(s, "Le texte n'a pas pu être vérifié dans sa fenêtre. Il y est peut-être"
+                          " écrit sans être envoyé : ouvre la conversation pour regarder.")
+        else:
+            s.update(state="waiting", note={
+                "draft": "Un texte est en cours d'écriture dans sa fenêtre. Il reste intact ; la"
+                         " réponse attend.",
+                "busy": "Sa fenêtre n'est pas à son invite."}.get(got, "Nouvelle vérification."))
+
+    def _check(self, s):
+        if reply.received(s["path"], s["offset"], s["message"]):
+            with brain.connect() as conn:
+                brain.close(conn, s["num"], "fait" if s["how"] == "fait" else "reponse",
+                            s["say"])
+                conn.execute("DELETE FROM meta WHERE key=?", ("brain:draft:%d" % s["num"],))
+            s.update(state="received", note="")
+            log("reply Q%d: received" % s["num"])
+        elif time.time() - s["at"] > reply.RECEIPT_WAIT:
+            self._fail(s, "Aucune trace de ta réponse dans sa conversation. Regarde sa fenêtre"
+                          " avant de recommencer.")
+
     # -------- merging, one at a time
     def merge(self, repo, number, sha, confirm):
         """Merge one pull request after `confirm(text)`. {"ok", "text"}"""
@@ -389,8 +594,9 @@ class Store:
         try:
             return self._merge(repo, number, sha, confirm)
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
-            return {"ok": False, "text": "GitHub n'a pas répondu comme prévu (%s). Vérifie la PR"
-                                         " sur GitHub avant de recommencer." % prs.clean(e)}
+            return {"ok": False, "text": "GitHub n'a pas répondu comme prévu. Vérifie la PR sur"
+                                         " GitHub avant de recommencer.",
+                    "tech": prs.clean(e, 600)}
         finally:
             self.merging.release()
 
@@ -426,8 +632,10 @@ class Store:
         state = prs.fetch_one(repo, number, self.run).get("state")
         log("merge %s#%d %s: exit %s, state %s" % (repo, number, sha, code, state))
         if state != "MERGED":
-            return {"ok": False, "text": "GitHub n'a pas fusionné cette PR : %s" % (
-                prs.clean(err) or "elle est encore ouverte.")}
+            text, on_github = prs.refusal(err)
+            if on_github:
+                self.refused[(repo, number)] = sha
+            return {"ok": False, "text": text, "tech": prs.clean(err, 600)}
         with self.lock:
             self.open.pop((repo, number), None)
             self.past[(repo, number)] = "MERGED"
@@ -451,7 +659,6 @@ if sys.platform == "win32":
     _k.CloseHandle.argtypes = (wintypes.HANDLE,)
     for _f in (_u.IsIconic, _u.SetForegroundWindow, _u.GetDpiForWindow):
         _f.argtypes = (wintypes.HWND,)
-_console = threading.Lock()
 
 
 def is_claude(pid):
@@ -470,10 +677,10 @@ def is_claude(pid):
         _k.CloseHandle(h)
 
 
-def confirm_native(text, owner=None):
+def confirm_native(text, owner=None, title="Second brain : fusion d'une PR"):
     """A real Windows dialog, "Non" by default. True only for a click on Oui."""
     flags = 0x4 | 0x30 | 0x100 | 0x10000 | 0x40000   # yes/no, warning, default no, front
-    return _u.MessageBoxW(owner, text, "Second brain : fusion d'une PR", flags) == 6
+    return _u.MessageBoxW(owner, text, title, flags) == 6
 
 
 def _title(hwnd):
@@ -485,7 +692,7 @@ def _title(hwnd):
 def show_terminal(pid):
     """Bring the terminal window of one Claude Code process to the front. None when it
     worked, else what to tell the operator."""
-    with _console:
+    with reply.LOCK:
         _k.FreeConsole()
         if not _k.AttachConsole(int(pid)):
             return "La fenêtre de cette session est introuvable."
@@ -611,10 +818,30 @@ class Bridge:
         self._app.wake()
         return got
 
-    def settle(self, num, answer):
-        return self._app.write(lambda c: brain.close(c, int(num), "clic", answer))
+    def reply(self, num, seen, how, text):
+        got = self._app.store.reply(num, seen, how, text, lambda t: confirm_native(
+            t, self._pane.hwnd, "Second brain : envoi d'une réponse"))
+        self._app.store.refresh()
+        self._app.send_now.set()
+        return got
+
+    def cancel_reply(self, num):
+        got = self._app.store.cancel(num)
+        self._app.store.refresh()
+        return got
+
+    def drop(self, num, note):
+        """Take an item off the list. Nobody is told, and it never counts as a yes."""
+        s = self._app.store
+        if s.sends.get(num, {}).get("state") in ("waiting", "typing", "sent"):
+            return False
+        s.sends.pop(num, None)
+        note = reply.one_line(note)
+        return self._app.write(lambda c: brain.close(
+            c, int(num), "retire", "Note jamais envoyée : " + note if note else None))
 
     def reopen(self, num):
+        self._app.store.sends.pop(num, None)
         return self._app.write(lambda c: brain.reopen(c, int(num)))
 
     def postpone(self, num, until):
@@ -643,6 +870,7 @@ class App:
     def __init__(self, store):
         self.store, self.split, self.panes = store, False, []
         self._wake, self._prs_now, self._stop = threading.Event(), True, False
+        self.send_now = threading.Event()
 
     # -------- windows
     def _open(self, key, view):
@@ -739,6 +967,13 @@ class App:
             self._wake.wait(TICK)
             self._wake.clear()
 
+    def sender(self):
+        """Answers have their own loop: reading GitHub must not hold them back."""
+        while not self._stop:
+            self.send_now.wait(1.5 if self.store.sends else 5)
+            self.send_now.clear()
+            self._try(lambda: self.store.pump() and self.store.refresh())
+
     @staticmethod
     def _try(step):
         try:
@@ -754,6 +989,7 @@ class App:
             ctypes.windll.shcore.SetProcessDpiAwareness(2)
         self._open("main", "moi")
         threading.Thread(target=self.loop, daemon=True).start()
+        threading.Thread(target=self.sender, daemon=True).start()
         webview.start(http_server=False, private_mode=True, debug=False)
         self._stop = True
 

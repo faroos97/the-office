@@ -33,7 +33,7 @@
     python agent.py questions                 what waits on the operator, numbered (Q12)
     python agent.py echeance <YYYY-MM-DD[ HH:MM]> <text> [--dept ID]
     python agent.py rencontre <YYYY-MM-DD[ HH:MM]|-> <text> [--dept ID]
-    python agent.py blocage <text> [--dept ID]
+    python agent.py blocage <text> [--dept ID] [--detail <what to do, step by step>]
                                               put a deadline, a meeting ("-": no date yet) or
                                               a blocker on the second brain; works without
                                               the server
@@ -532,7 +532,7 @@ def resume(args):
 def brain_add(kind, args):
     import brain
     rest = list(args)
-    dept, due = _flag(rest, "--dept"), None
+    dept, detail, due = _flag(rest, "--dept"), _flag(rest, "--detail"), None
     if kind != "blocage":
         day = rest.pop(0) if rest else ""
         due = brain.parse_date(day)
@@ -544,7 +544,8 @@ def brain_add(kind, args):
         print("usage: %s %s<text> [--dept ID]" % (kind, "" if kind == "blocage" else "<date> "))
         return 2
     with brain.connect() as conn:
-        num = brain.add(conn, kind, text, "manuel", session_id=ME or None, due=due, dept=dept)
+        num = brain.add(conn, kind, text, "manuel", session_id=ME or None, due=due, dept=dept,
+                        detail=detail)
     print("Q%d added: %s%s" % (num, text, " (%s)" % due if due else ""))
     print("Settle it with a line of its own: RÉPONDU : Q%d | what was done" % num)
     return 0

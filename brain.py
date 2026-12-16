@@ -243,6 +243,37 @@ def same_question(old, new, old_refs, new_refs):
     return difflib.SequenceMatcher(None, sorted(wa), sorted(wb)).ratio() >= 0.85
 
 
+def same_merge(old, new, old_refs, new_refs):
+    """Two questions about merging exactly the same pull requests, however worded."""
+    def key(refs):
+        return sorted(n for _, n in refs)
+    repos = {n: r for r, n in old_refs if r}
+    return bool(new_refs) and key(old_refs) == key(new_refs) \
+        and all(not r or repos.get(n, r) == r for r, n in new_refs) \
+        and bool(_MERGE.search(old or "")) and bool(_MERGE.search(new or ""))
+
+
+def regroup(conn):
+    """Fold the open questions of one session that ask to merge the same pull requests.
+    The newest stays, with the date of the first one."""
+    kept, gone = [], []
+    for r in conn.execute("SELECT * FROM brain_items WHERE state='open' AND kind='question'"
+                          " AND refs!='[]' ORDER BY last_asked DESC, num DESC").fetchall():
+        refs = json.loads(r["refs"])
+        twin = next((k for k in kept if k["session_id"] == r["session_id"]
+                     and k["origin"] == r["origin"]
+                     and same_merge(r["text"], k["text"], refs, json.loads(k["refs"]))), None)
+        if not twin:
+            kept.append(r)
+            continue
+        conn.execute("UPDATE brain_items SET created=MIN(created, ?), asked=asked+?,"
+                     " refs=? WHERE num=?", (r["created"], r["asked"], json.dumps(
+                         _merge_refs(refs, json.loads(twin["refs"]))), twin["num"]))
+        close(conn, r["num"], "doublon", "Même question que Q%d" % twin["num"])
+        gone.append(r["num"])
+    return gone
+
+
 def _merge_refs(old, new):
     """Every pull request of both lists; a known repository wins over an unknown one."""
     out = [r for r in new if r[0]]
@@ -267,7 +298,8 @@ def add(conn, kind, text, origin, at=None, session_id=None, agent=None, cwd=None
                               " kind='question' AND origin=? AND (origin='orchestrateur' OR"
                               " session_id IS ?) ORDER BY num DESC", (origin, session_id)):
             old = json.loads(r["refs"])
-            if same_question(r["text"], text, old, refs):
+            if same_question(r["text"], text, old, refs) or r["session_id"] == session_id \
+                    and same_merge(r["text"], text, old, refs):
                 if at > r["last_asked"]:
                     conn.execute("UPDATE brain_items SET text=?, refs=?, asked=asked+1,"
                                  " last_asked=?, session_id=?, agent=COALESCE(?, agent)"

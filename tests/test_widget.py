@@ -123,7 +123,27 @@ class Merge(Base):
 
     def test_github_refusal_is_reported(self):
         got = self.merge(Gh(merge=(1, "", "Head branch was modified")))
-        self.assertEqual((got["ok"], "Head branch was modified" in got["text"]), (False, True))
+        self.assertEqual((got["ok"], got["tech"]), (False, "Head branch was modified"))
+        self.assertIn("changé pendant la fusion", got["text"])
+
+    def test_a_workflow_refusal_leaves_only_github(self):
+        gh = Gh(raw(files=[{"path": ".github/workflows/tests.yml"}]), merge=(
+            1, "", "refusing to allow an OAuth App to create or update workflow"
+                   " `.github/workflows/tests.yml` without `workflow` scope"))
+        s = self.store(gh)
+        s.scopes = {"repo"}
+        s.open[(REPO, 7)] = prs.shape(gh.pr, REPO, time.time())
+        card = s.refresh()["prs"][0]
+        self.assertEqual((card["no_right"], card["on_github"], card["blockers"]),
+                         (True, False, []))        # it may work: the button stays
+        self.assertNotIn("OAuth", s.merge(REPO, 7, SHA, lambda t: True)["text"])
+        self.assertTrue(s.refresh()["prs"][0]["on_github"])
+        self.assertEqual(len(gh.merges), 1)
+
+    def test_token_rights(self):
+        self.assertEqual(prs.scopes(lambda a: (0, "", "  - Token scopes: 'gist', 'read:org'")),
+                         {"gist", "read:org"})
+        self.assertIsNone(prs.scopes(lambda a: (1, "", "not logged in")))
 
     def test_one_at_a_time(self):
         s, inside, go = self.store(Gh()), threading.Event(), threading.Event()
@@ -153,9 +173,11 @@ class Merge(Base):
 
     def test_no_other_door(self):
         """No server route, command or file starts a merge; never --admin."""
-        for name in ("office.py", "agent.py", "hook.py", "brain.py", "prs.py", "reaper.py"):
+        for name in ("office.py", "agent.py", "hook.py", "brain.py", "prs.py", "reaper.py",
+                     "reply.py"):
             with open(os.path.join(ROOT, name), encoding="utf-8") as f:
                 src = f.read()
+            self.assertNotRegex(src, r"import reply|reply\.send|\.reply\(", name)
             self.assertNotRegex(src, r"[\"']merge[\"']\s*[,:]|import widget|gh pr merge", name)
         with open(os.path.join(ROOT, "widget.py"), encoding="utf-8") as f:
             src = f.read()

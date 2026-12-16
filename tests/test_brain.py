@@ -81,6 +81,31 @@ class Questions(Base):
             self.assertEqual(self.open(c, NOW + 4 * DAY), [1])
             self.assertFalse(brain.postpone(c, 1, "demain"))
 
+    def test_the_same_merge_worded_otherwise_is_one_question(self):
+        one = "ÉTAT : QUESTION : je fusionne les PR #40, #42 et #2 et j'installe la tâche ?"
+        two = "ÉTAT : QUESTION : les cartes sont bonnes, et je fusionne #40, #42 et #2 ?"
+        with brain.connect(self.db) as c:
+            self.ask(c, one)
+            self.ask(c, two, NOW + 60)
+            got = brain.items(c, NOW)["questions"]
+            self.assertEqual([(x["num"], x["created"]) for x in got], [(1, NOW)])
+            self.assertIn("cartes", got[0]["text"])
+            self.ask(c, "ÉTAT : QUESTION : je ferme les PR #40, #42 et #2 ?", NOW + 90)
+            self.assertEqual(self.open(c), [2, 1])          # it does not ask to merge
+
+    def test_old_twins_are_folded_into_the_newest(self):
+        refs = [[None, 40], [None, 2]]
+        with brain.connect(self.db) as c:
+            for i, (sid, text) in enumerate((("a", "je fusionne #40 et #2 ?"),
+                                             ("b", "je fusionne #40 et #2 ?"))):
+                brain.add(c, "question", text, "agent", NOW + i, sid, refs=refs)
+            c.execute("INSERT INTO brain_items (kind,origin,text,session_id,refs,created,"
+                      "last_asked) SELECT kind,origin,'tout est bon, je fusionne #40 et #2 ?',"
+                      "session_id,refs,created+9,last_asked+9 FROM brain_items WHERE num=1")
+            self.assertEqual(brain.regroup(c), [1])
+            got = {x["num"]: x["created"] for x in brain.items(c, NOW)["autres"]}
+            self.assertEqual(got, {2: NOW + 1, 3: NOW})
+
     def test_other_agents_stay_apart_and_cannot_close(self):
         with brain.connect(self.db) as c:
             self.ask(c, "ÉTAT : QUESTION : quelle couleur veux-tu ?")

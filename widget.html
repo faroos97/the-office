@@ -162,7 +162,21 @@ svg text.y{fill:#fff}
 .t.w{box-shadow:inset 0 0 0 1.5px var(--ask);background:var(--tint)}
 
 .toast{position:fixed;left:10px;bottom:10px;max-width:min(560px,calc(100% - 20px));z-index:9;padding:11px 14px;border-radius:8px;background:var(--ink);color:#fff;font-size:15px;font-weight:600}
-.toast.bad{background:var(--bad)}
+.toast.bad{background:var(--bad);top:50px;bottom:auto}
+.yn{display:flex;gap:10px;margin-top:10px}
+.det .yn .go{flex:1}
+.det .yn .no{background:var(--sheet);color:var(--ask)}
+.det .yn .no:hover{background:var(--hov)}
+.say{display:flex;gap:8px;margin-top:4px}
+.det .say .ans{flex:1;min-width:0;margin:0}
+.to{margin-top:16px;font-size:15px}
+.how{white-space:pre-line}
+.links{margin-top:14px}
+.said{margin-top:12px}
+.said summary,.why summary{font-size:15px;font-weight:700}
+.said>div{max-height:230px;overflow:auto;margin-top:6px;padding:10px 12px;border-radius:6px;background:var(--paper);font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
+.state{margin-top:14px;padding:12px 14px;border:1.5px solid var(--ask);border-radius:8px}
+.state p{margin:6px 0}
 .note{flex:none;padding:5px 12px;background:var(--tint);font-size:14px}
 .empty{padding:14px 0;font-size:15px;color:var(--ink2)}
 </style></head><body>
@@ -174,7 +188,7 @@ function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){retur
 function $(s,r){return (r||document).querySelector(s);}
 function $$(s,r){return [].slice.call((r||document).querySelectorAll(s));}
 function pl(n,a,b){return n+" "+(n>1?(b||a+"s"):a);}
-var UN="non-classe",D=null,rev="",api=null,view="moi",fmt="compact",split=false,sel={moi:"",ent:""},unfold={ech:1},opened={},drafts={},later=false,busy=false,starting=false;
+var UN="non-classe",D=null,rev="",api=null,view="moi",fmt="compact",split=false,sel={moi:"",ent:""},unfold={ech:1},opened={},drafts={},errs={},later=false,busy=false,starting=false,replying=false;
 
 var CAL='<svg width="14" height="14" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="2"><path d="M1.500 3h12v10.500h-12zM1.500 6.500h12M4.500 .5v3M10.500 .5v3"/></svg>',
  CLK='<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6.500"/><path d="M8 4v4.500l3 1.500"/></svg>',
@@ -197,14 +211,17 @@ function monday(){var d=new Date();d.setDate(d.getDate()+((8-d.getDay())%7||7));
 
 /* ---- les éléments ---- */
 function I(){return D.items;}
-function all(){var i=I();return i.questions.concat(i.autres,i.blocages,i.echeances);}
+function all(){var i=I();return i.questions.concat(i.blocages,i.echeances);}
 function item(n){return all().concat(I().plus_tard,I().decisions).filter(function(x){return x.num===+n;})[0];}
 function prOf(r,n){return D.prs.filter(function(p){return p.repo===r&&p.number===n;})[0];}
 function short(r){return r.split("/")[1];}
 function livePr(){return D.prs.filter(function(p){return !p.wait;});}
 function waitPr(){return D.prs.filter(function(p){return p.wait;});}
-function itemMeta(x){var w=x.origin==="agent"?(x.agent||"Un agent"):x.origin==="orchestrateur"?"Orchestrateur":"Ajouté à la main";
- return x.kind==="echeance"||x.kind==="rencontre"?when(x)+(past(x)?", date passée":""):w+", "+ago(x.created)+(x.old?", vieille question":"");}
+function itemMeta(x){var d=D.departments.filter(function(d){return d.id===x.dept;})[0],w=x.origin==="agent"?(x.agent||"Un agent")+" ("+(d?d.label:"non classé")+")":x.origin==="orchestrateur"?"Orchestrateur":"Ajouté à la main";
+ return x.kind==="echeance"||x.kind==="rencontre"?when(x)+(past(x)?", date passée":""):w+", "+ago(x.created)+(x.old?", vieille question":"")+rest(x)+(x.send?", "+SENT[x.send.state]:"");}
+var SENT={waiting:"réponse en attente d'envoi",typing:"envoi en cours",sent:"réponse envoyée",received:"réponse reçue",failed:"réponse pas envoyée"};
+/* Une partie des PR est réglée : dire laquelle reste. */
+function rest(x){var o=x.cards.filter(function(c){return c.state==="open";}),d=x.cards.filter(function(c){return c.state==="merged"||c.state==="closed";});return o.length&&d.length?", reste "+o.map(function(c){return "#"+c.number;}).join(" et "):"";}
 function ciTxt(p){var c=p.ci;return c.state==="ok"?"CI réussie":c.state==="ko"?"CI échouée":c.state==="run"?"CI en cours":"aucune CI";}
 function prMeta(p){return [ciTxt(p),p.draft?"brouillon":"",p.mergeable==="CONFLICTING"?"en conflit":""].filter(Boolean).join(", ");}
 function bad(p){return p.ci.state==="ko"||p.mergeable==="CONFLICTING";}
@@ -229,31 +246,50 @@ function prCard(p,open,guess){
  '<dt>Sécurité</dt><dd>'+(s.verified?"Vérifiée.":"<b>Non vérifiée.</b>")+(s.proofs.length?'<span class="claim">'+s.proofs.map(esc).join("\n")+'</span>':"")+'</dd>'+
  (p.after?'<dt>Après la fusion, ou pas fait</dt><dd>'+esc(p.after)+'</dd>':"")+
  '</dl><div class="acts"><button class="b" data-do="github"'+at+'>Voir sur GitHub</button>'+lateBox(key,'data-do="waitpr"'+at)+'</div>'+
- (p.blockers.length?'<div class="why">'+p.blockers.map(esc).join("<br>")+'</div>':c.state==="none"?'<p class="warn">Aucun test automatique ne protège cette fusion.</p>':'<div style="height:14px"></div>')+
- '<button class="b go" data-do="merge" data-sha="'+esc(p.sha)+'"'+at+(p.blockers.length||busy?" disabled":"")+'>'+(busy===key?"Fusion en cours":"Fusionner cette PR")+'</button></div></details>';}
+ (p.blockers.length?'<div class="why">'+p.blockers.map(esc).join("<br>")+'</div>':c.state==="none"?'<p class="warn">Aucun test automatique ne protège cette fusion.</p>':'<div style="height:14px"></div>')+err(key)+
+ (p.on_github?(errs[key]?"":'<p class="warn">GitHub a refusé la fusion depuis ce PC : cette PR modifie un test automatique de GitHub. Elle se fusionne sur sa page.</p>')+'<button class="b go" data-do="github"'+at+'>Fusionner sur GitHub</button></div></details>':
+ (p.no_right&&!p.blockers.length?'<p class="warn">Cette PR modifie un test automatique de GitHub. GitHub peut refuser la fusion depuis ce PC. Dans ce cas, <button class="lnk" data-do="github"'+at+'>fusionne sur GitHub</button>.</p>':"")+
+ '<button class="b go" data-do="merge" data-sha="'+esc(p.sha)+'"'+at+(p.blockers.length||busy?" disabled":"")+'>'+(busy===key?"Fusion en cours":"Fusionner cette PR")+'</button></div></details>');}
 function refCard(c,first){var p=c.repo&&prOf(c.repo,c.number);if(p)return prCard(p,first,c.guess);
  var n=(c.repo?short(c.repo)+" ":"PR ")+"#"+c.number;
  return '<p class="warn">'+esc(n)+" : "+({merged:"déjà fusionnée.",closed:"fermée sans fusion."}[c.state]||(c.repo?"introuvable parmi les PR ouvertes.":"dépôt non précisé, aucune PR ouverte ne porte ce numéro."))+'</p>';}
 function row(r,cls,style,on){return '<button class="r '+(cls||"")+(on?" on":"")+'" data-sel="'+esc(r.key)+'"'+(style?' style="'+style+'"':'')+'><span>'+esc(r.t)+'</span><span class="meta">'+(r.h?r.h+" ":"")+esc(r.m)+'</span></button>';}
 function rI(x){return {key:"q:"+x.num,t:x.text,m:"Q"+x.num+", "+itemMeta(x),s:KIND[x.kind][1],y:x.kind==="question"||x.kind==="blocage"||past(x)};}
 function rP(p){return {key:"p:"+p.repo+"#"+p.number,t:short(p.repo)+" #"+p.number+" : "+p.title,m:prMeta(p)};}
-function rD(x){return {key:"q:"+x.num,t:x.text,m:(x.answer||"Réglé, sans réponse notée")+", "+day(x.closed)};}
+function rD(x){return {key:"q:"+x.num,t:x.text,m:(x.answer||"Fermé sans réponse")+", "+day(x.closed)};}
 function rA(a){return {key:"a:"+a.sid,t:a.name,m:a.said?(a.kind==="question"?"Demandait : ":a.kind==="pause"?"Attendait : ":"Fini : ")+a.said:"Fermé le "+day(a.closed)};}
 function rL(a){return {key:"l:"+a.sid,t:a.title,m:a.status==="travaille"?"Travaille":a.status==="decision"||a.status==="permission"?"Attend ta réponse":a.note==="fini"?"A fini":a.note?"En pause":"Au repos"};}
 function rLate(x){return {key:"q:"+x.num,t:x.text,m:"Revient le "+iso(x.remind)+hour(x.remind)};}
 function list(L,f,none){return L.length?'<ul class="rows">'+L.map(function(x){return '<li>'+row(f(x))+'</li>';}).join("")+'</ul>':'<p class="empty">'+none+'</p>';}
 function openBtn(sid,t,pri){return sid?'<button class="b'+(pri?" pri":"")+'" data-do="session" data-sid="'+esc(sid)+'">'+t+'</button>':"";}
-function lists(k){var i=I(),L={ques:["Questions de l'orchestrateur",i.questions,rI],autres:["Questions des autres agents",i.autres,rI],bloc:["Blocages",i.blocages,rI],ech:["Échéances et rencontres",i.echeances,rI],later:["Reportées",i.plus_tard,rLate],dec:["Décisions",i.decisions,rD],ag:["Agents fermés",D.closed,rA],pr:["PR ouvertes",livePr(),rP],prlater:["PR en attente",waitPr(),rP]}[k];
+function lists(k){var i=I(),L={ques:["Questions",i.questions,rI],bloc:["Blocages",i.blocages,rI],ech:["Échéances et rencontres",i.echeances,rI],later:["Reportées",i.plus_tard,rLate],dec:["Décisions",i.decisions,rD],ag:["Agents fermés",D.closed,rA],pr:["PR ouvertes",livePr(),rP],prlater:["PR en attente",waitPr(),rP]}[k];
  return L?'<h3>'+L[0]+" ("+L[1].length+')</h3>'+list(L[1],L[2],"Rien ici pour le moment."):"";}
+function err(key){var e=errs[key];return e?'<div class="why" role="alert">'+esc(e.text)+(e.tech?'<details><summary>Détail technique</summary>'+esc(e.tech)+'</details>':"")+'</div>':"";}
+/* Répondre : le destinataire est écrit avant le clic, et l'état de l'envoi reste dans la fiche. */
+function answer(x){
+ var n=x.num,s=x.send,q=x.kind==="question",to=esc(x.to),at=' data-num="'+n+'"',go=s&&(s.state==="waiting"||s.state==="typing"||s.state==="sent"),v=("a"+n) in drafts?drafts["a"+n]:x.draft,h="",
+ talk=x.origin==="agent"?'<button class="lnk" data-do="session" data-sid="'+esc(x.session_id)+'">Ouvrir la conversation</button>':'<button class="lnk" data-do="boss">Ouvrir la conversation</button>',
+ late='<div class="acts">'+(x.remind?'<button class="b" data-do="later" data-until=""'+at+'>Remettre maintenant</button>':"")+lateBox("q"+n,'data-do="later"'+at)+'</div>',
+ off='<button class="lnk" data-do="drop"'+at+'>Retirer de la liste</button> <span class="meta">sans prévenir personne'+(q?", et sans dire oui":"")+'</span>';
+ if(x.said)h+='<details class="said" data-k="said'+n+'"'+(opened["said"+n]===false?"":" open")+'><summary>Sa dernière réponse</summary><div tabindex="0">'+esc(x.said)+'</div></details>';
+ if(go)return h+'<div class="state"><b>'+(s.state==="waiting"?"En attente d'envoi à ":s.state==="typing"?"Envoi en cours à ":"Envoyée à ")+esc(s.to)+'</b><p>« '+esc(s.say)+' »</p><p class="meta">'+(s.state==="sent"?"J'attends de la voir dans sa conversation.":esc(s.note)||"Vérification de sa fenêtre.")+'</p>'+(s.state==="waiting"?'<button class="b" data-do="cancel"'+at+'>Annuler l\'envoi</button>':"")+'</div><p class="links">'+talk+'</p>';
+ if(s&&s.state==="failed")h+='<div class="why" role="alert"><b>Pas envoyée.</b> '+esc(s.note)+' Ton texte est gardé.</div>';
+ else if(x.draft&&!s)h+='<p class="warn">Ce texte n\'a pas été envoyé. Envoie-le, ou change-le.</p>';
+ if(x.moved)return h+'<p class="warn">'+to+' est passé à autre chose depuis cette question. Le widget ne peut plus y répondre.</p>'+(v?'<p>Ton texte : « '+esc(v)+' »</p>':"")+err("q"+n)+late+'<p class="links">'+talk+'<br>'+off+'</p>';
+ h+='<p class="to">'+(q?"Ta réponse part à : ":"Envoyé à : ")+'<b>'+to+'</b></p>';
+ if(q&&x.yes_no)h+='<div class="yn"><button class="b go" data-do="reply" data-how="oui"'+at+'>Oui</button><button class="b go no" data-do="reply" data-how="non"'+at+'>Non</button></div>';
+ h+='<label>'+(q?(x.yes_no?"Ou écris ta réponse à ":"Écris ta réponse à ")+to:"Commentaire pour "+to+" (facultatif)")+'<span class="say"><input class="ans" data-draft="a'+n+'" data-enter="'+(q?"texte":"fait")+'"'+at+' maxlength="450" value="'+esc(v||"")+'">'+(q?'<button class="b pri" data-do="reply" data-how="texte"'+at+'>Envoyer</button>':"")+'</span></label>'+err("q"+n)+
+ '<p class="meta">'+(q?"Ta réponse arrive dans sa conversation comme si tu l'avais tapée. La question se ferme quand elle est reçue, et ta réponse reste dans les décisions."+(x.confirm?" Sujet sensible : Windows te demandera de confirmer.":""):"« C'est fait » prévient "+to+" avec ton commentaire, puis ferme cet élément.")+'</p>'+
+ '<div class="acts">'+(q?'<button class="b" data-do="reply" data-how="fait"'+at+'>C\'est fait</button>':'<button class="b pri" data-do="reply" data-how="fait"'+at+'>C\'est fait</button>')+'</div>'+late+'<p class="links">'+talk+'<br>'+off+'</p>';
+ return h;}
 function detail(key){
  var c=key.indexOf(":"),k=key.slice(0,c),v=key.slice(c+1),x;
  if(k==="list")return lists(v);
  if(k==="q"){x=item(v);if(!x)return "";
-  if(x.state==="closed")return '<p class="meta">Q'+x.num+", décision du "+day(x.closed)+", "+({orchestrateur:"notée par l'orchestrateur",clic:"réglée d'un clic",pr:"constatée sur GitHub"}[x.closed_by]||"")+'</p><h3>'+esc(x.text)+'</h3><p>'+(esc(x.answer)||"Réglé, sans réponse notée.")+'</p><div class="acts"><button class="b" data-do="reopen" data-num="'+x.num+'">Rouvrir</button></div>';
-  return '<p class="meta">'+KIND[x.kind][0]+" Q"+x.num+", "+esc(itemMeta(x))+(x.asked>1?", posée "+x.asked+" fois":"")+'</p><h3>'+esc(x.text)+'</h3>'+(x.detail?'<p>'+esc(x.detail)+'</p>':"")+
+  if(x.state==="closed")return '<p class="meta">Q'+x.num+", décision du "+day(x.closed)+", "+({orchestrateur:"notée par l'orchestrateur",clic:"réglée d'un clic",pr:"constatée sur GitHub",reponse:"réponse reçue dans la conversation",fait:"annoncée comme faite",retire:"retirée de la liste, sans prévenir personne",doublon:"regroupée"}[x.closed_by]||"")+'</p><h3>'+esc(x.text)+'</h3><p>'+(esc(x.answer)||"Fermé sans réponse. Cela ne compte pas comme un oui.")+'</p><div class="acts"><button class="b" data-do="reopen" data-num="'+x.num+'">Rouvrir</button></div>';
+  return '<p class="meta">'+KIND[x.kind][0]+" Q"+x.num+", "+esc(itemMeta(x))+(x.asked>1?", posée "+x.asked+" fois":"")+'</p><h3>'+esc(x.text)+'</h3>'+(x.detail?'<p class="how">'+esc(x.detail)+'</p>':x.kind==="blocage"?'<p class="meta">Personne n\'a écrit quoi faire au juste. Demande-le dans la conversation.</p>':"")+
    x.cards.map(function(r,i){return refCard(r,i===0);}).join("")+
-   '<label>'+(x.kind==="question"?"Ta réponse, gardée dans les décisions (facultatif)":"Ce qui a été fait (facultatif)")+'<input class="ans" data-draft="a'+x.num+'" maxlength="300" value="'+esc(drafts["a"+x.num]||"")+'"></label>'+
-   '<div class="acts">'+(x.origin==="agent"?openBtn(x.session_id,"Ouvrir la conversation",1):'<button class="b pri" data-do="boss">Ouvrir la conversation</button>')+'<button class="b" data-do="settle" data-num="'+x.num+'">C\'est réglé</button>'+(x.remind?'<button class="b" data-do="later" data-until="" data-num="'+x.num+'">Remettre maintenant</button>':"")+lateBox("q"+x.num,'data-do="later" data-num="'+x.num+'"')+'</div>';}
+   answer(x);}
  if(k==="p"){x=v.split("#");x=prOf(x[0],+x[1]);return x?prCard(x,true):"";}
  if(k==="repo"){x=livePr().filter(function(p){return p.repo===v;});return '<h3>'+esc(short(v))+" : "+pl(x.length,"PR ouverte","PR ouvertes")+'</h3>'+(D.pr_error[v]?'<p class="why">GitHub n\'a pas répondu pour ce dépôt : '+esc(D.pr_error[v])+'</p>':"")+list(x,rP,"Aucune PR ouverte.");}
  if(k==="a"){x=D.closed.filter(function(a){return a.sid===v;})[0];return x?'<p class="meta">Fenêtre fermée le '+day(x.closed)+'</p><h3>'+esc(x.name)+'</h3><p>'+(x.said?esc(rA(x).m):"Son dernier message ne dit pas où il en est.")+'</p><div class="acts">'+(x.alive?openBtn(x.sid,"Reprendre l'agent",1):"Sa conversation n'existe plus sur ce PC.")+'</div>':"";}
@@ -282,8 +318,8 @@ function cols(w,h,inner){return notes()+'<div class="cols"><div class="scroll"><
 /* ---- MOI : l'arbre ---- */
 /* Une branche = une catégorie ; une feuille = un élément. `max` limite les feuilles, le reste est compté. */
 function cut(L,f,max,k){return L.length<=max?L.map(f):L.slice(0,max-1).map(f).concat([{key:"list:"+k,t:"+ "+pl(L.length-max+1,"autre"),m:"Voir la liste"}]);}
-function cats(w){var i=I(),q=cut(i.questions,rI,6,"ques"),b,live=livePr();
- if(i.autres.length)q.push({key:"list:autres",t:pl(i.autres.length,"question")+" d'autres agents",m:"À part de l'orchestrateur",s:"?"});
+function cats(w){var i=I(),q=i.questions.slice(0,5).map(rI),b,live=livePr(),more=i.questions.length-5;
+ if(more>0)q.push({key:"list:ques",t:"+ "+pl(more,"autre question","autres questions"),m:"Voir la liste"});
  b=cut(i.blocages,rI,w?3:99,"bloc");
  return {ques:{n:"Questions",hot:1,c:i.questions.length,L:q},bloc:{n:"Blocages",hot:1,c:i.blocages.length,L:b},
   ech:{n:"Échéances",c:i.echeances.length,L:cut(i.echeances,rI,w?3:99,"ech")},
@@ -369,7 +405,7 @@ function entWide(){
 
 /* ---- dessin ---- */
 function pick(){var s=sel[view];
- if(view==="moi"){if(!s||!detail(s)){var i=I(),n=i.questions[0]||i.blocages[0]||i.autres[0]||i.echeances[0];sel.moi=fmt==="bar"?"":n?"q:"+n.num:"list:dec";}}
+ if(view==="moi"){if(!s||!detail(s)){var i=I(),n=i.questions[0]||i.blocages[0]||i.echeances[0];sel.moi=fmt==="bar"?"":n?"q:"+n.num:"list:dec";}}
  else if(!s||!detail(s)){var L=depts();sel.ent="d:"+(L.filter(function(d){return d.wait.length;})[0]||L[0]||one(UN)).id;}}
 function draw(top){
  if(!D){$("#w").innerHTML='<div class="grip pywebview-drag-region"><span class="sp pywebview-drag-region">Second brain</span></div><p class="empty" style="padding:14px">Lecture des données…</p>';return;}
@@ -394,12 +430,15 @@ async function act(d,e){var n=+d.num,r=d.repo,k=+d.n,ok,u=d.until;
  if(d.do==="quit")return api.quit();
  if(d.do==="reload"){say("Lecture de GitHub en cours.",true);return api.reload_prs();}
  if(d.do==="split"||d.do==="join"){split=(await (d.do==="split"?api.separate():api.reunite())).split;if(split)fmt="compact";return draw();}
- if(d.do==="merge"){if(!e.isTrusted||busy)return;busy=r+"#"+k;draw();try{ok=await api.merge(r,k,d.sha);}catch(x){ok={ok:false,text:"La fusion n'a pas pu être demandée."};}busy=false;await poll();draw();return say(ok.text,ok.ok);}
- if(d.do==="settle"){ok=await api.settle(n,drafts["a"+n]||"");delete drafts["a"+n];}
+ if(d.do==="merge"){if(!e.isTrusted||busy)return;busy=r+"#"+k;draw();try{ok=await api.merge(r,k,d.sha);}catch(x){ok={ok:false,text:"La fusion n'a pas pu être demandée."};}busy=false;if(ok.ok)delete errs[r+"#"+k];else errs[r+"#"+k]=ok;await poll();draw();if(ok.ok)say(ok.text,true);return;}
+ if(d.do==="reply"){if(!e.isTrusted||replying)return;var x=item(n);if(!x)return;replying=true;try{ok=await api.reply(n,x.text,d.how,(("a"+n) in drafts?drafts["a"+n]:x.draft)||"");}catch(y){ok={ok:false,text:"La réponse n'a pas pu être prise. Ton texte est gardé."};}replying=false;
+  if(ok.ok){delete errs["q"+n];delete drafts["a"+n];}else errs["q"+n]=ok;later=false;await poll();draw();return;}
+ if(d.do==="cancel"){ok=await api.cancel_reply(n);await poll();draw();return say(ok?"Envoi annulé. Ton texte est gardé.":"Trop tard : la réponse est déjà partie.",ok);}
+ if(d.do==="drop"){ok=await api.drop(n,drafts["a"+n]||"");if(ok)delete drafts["a"+n];}
  if(d.do==="reopen")ok=await api.reopen(n);
  if(d.do==="later"){opened["lateq"+n]=false;ok=await api.postpone(n,u||null);}
  if(d.do==="waitpr"){opened["late"+r+"#"+d.n]=false;ok=await api.wait_pr(r,k,u||null);}
- if(!ok)say("Ce changement n'a pas été enregistré.",false);else say({settle:"Réglé et gardé dans les décisions.",reopen:"Remise dans la liste."}[d.do]||(u?"Revient le "+iso(u)+".":"Remise dans la liste."),true);
+ if(!ok)say("Ce changement n'a pas été enregistré.",false);else say({drop:"Retiré de la liste. Personne n'a été prévenu.",reopen:"Remise dans la liste."}[d.do]||(u?"Revient le "+iso(u)+".":"Remise dans la liste."),true);
  await poll();draw();}
 document.addEventListener("click",function(e){var b=e.target.closest("button");if(!b||!D||!api)return;var d=b.dataset;
  if(d.view)return show(d.view,fmt==="bar"&&d.view==="ent"?"wide":fmt);
@@ -409,6 +448,7 @@ document.addEventListener("click",function(e){var b=e.target.closest("button");i
  if(d.do)act(d,e);});
 document.addEventListener("toggle",function(e){var k=e.target.dataset&&e.target.dataset.k;if(k)opened[k]=e.target.open;},true);
 document.addEventListener("input",function(e){var k=e.target.dataset.draft;if(k)drafts[k]=e.target.value;});
+document.addEventListener("keydown",function(e){var d=e.target.dataset;if(e.key!=="Enter"||e.isComposing||!d||!d.enter)return;e.preventDefault();if(e.isTrusted&&!e.repeat&&(d.enter==="fait"||e.target.value.trim()))act({do:"reply",how:d.enter,num:d.num},e);});
 document.addEventListener("focusout",function(){if(later)setTimeout(function(){if(!typing()){later=false;draw();}},200);});
 async function start(){if(api)return;api=window.pywebview.api;var h=await api.hello();view=h.view;fmt=h.fmt;split=h.split;
  setInterval(async function(){var s=await api.hello();if(s.split!==split||s.fmt!==fmt){split=s.split;fmt=s.fmt;draw();}},1500);loop();}

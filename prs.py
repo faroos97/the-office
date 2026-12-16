@@ -202,6 +202,28 @@ def department(repo, files, departments):
 
 
 # ---------------------------------------------------------------- may it be merged?
+def scopes(run=gh):
+    """The rights of the token `gh` uses, or None when it does not say. Read only."""
+    _, out, err = run(["auth", "status"])
+    m = re.search(r"Token scopes:(.*)", out + "\n" + err)
+    return set(re.findall(r"[a-z_:]+", m.group(1))) if m else None
+
+
+_NO_WORKFLOW = re.compile(r"workflow.{0,40}scope|scope.{0,40}workflow", re.I | re.S)
+
+
+def refusal(err):
+    """(plain sentence, only GitHub's own page can do it) for what gh answered."""
+    if _NO_WORKFLOW.search(err or ""):
+        return ("GitHub a refusé : cette PR modifie un test automatique de GitHub, et l'accès"
+                " utilisé par ce PC n'a pas ce droit. Fusionne-la sur GitHub.", True)
+    if re.search(r"head (?:branch|sha)|modified", err or "", re.I):
+        return "La PR a changé pendant la fusion. Relis la fiche, puis recommence.", False
+    if re.search(r"conflict", err or "", re.I):
+        return "GitHub a refusé : la PR est en conflit.", False
+    return "GitHub a refusé la fusion. La PR est encore ouverte.", False
+
+
 def blockers(pr, now):
     """Why this pull request cannot be merged from the widget now. [] when it can."""
     out = []
@@ -252,6 +274,7 @@ def shape(raw, repo, fetched, departments=()):
           "base": clean(raw.get("baseRefName"), 60), "opened": _day(raw.get("createdAt")),
           "updated": _day(raw.get("updatedAt")), "files": int(raw.get("changedFiles") or 0),
           "ci": ci, "security": security(raw, ci), "dept": dept, "basis": basis,
+          "workflow": any(f.startswith(".github/workflows/") for f in files),
           "fetched": fetched}
     pr.update(describe(raw.get("body")))
     return pr
