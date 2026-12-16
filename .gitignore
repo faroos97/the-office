@@ -31,3 +31,6 @@ model_log.jsonl
 
 # Your own departments (copy examples/departments.json to departments.json and edit)
 /departments.json
+
+# Which windows the reaper may close
+/reaper_registry.json*
