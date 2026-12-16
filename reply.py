@@ -59,7 +59,7 @@ _RISK = re.compile(
     r"[$€]|\b(?:argent|pai(?:e|er|ements?)|paye\w*|payment\w*|factur\w*|rembours\w*|achat\w*|"
     r"achet\w*|prix|budget\w*|abonnement\w*|couts?|coute\w*|euros?|cad|usd|"
     r"supprim\w*|suppression\w*|effac\w*|ecras\w*|detrui\w*|vide[rs]?|delet\w*|remov\w*|reset|"
-    r"purge\w*|client\w*|prospect\w*|courriel\w*|e-?mails?|sms|envo[iy]\w*|send\w*|sent|"
+    r"purge\w*|client\w*|prospect\w*|courriel\w*|e-?mails?|sms|envo[iy]\w*|relanc\w*|send\w*|sent|"
     r"publi\w*|post(?:e|er|s|ons)?|diffus\w*|deplo\w*|en ligne|push\w*|pousse\w*|"
     r"fusion\w*|merg\w*|dns|prod|production)\b")
 

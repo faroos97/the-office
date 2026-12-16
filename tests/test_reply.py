@@ -107,7 +107,7 @@ class Words(unittest.TestCase):
 
     def test_sensitive_subjects(self):
         for q in ("je paie la facture ?", "je supprime le dossier ?", "j'envoie le courriel ?",
-                  "je publie ?", "je fusionne #4 ?", "on met 20 $ ?", "je déploie ?"):
+                  "je publie ?", "j'active les relances de 8 h ?", "je fusionne #4 ?", "on met 20 $ ?", "je déploie ?"):
             self.assertTrue(reply.risky(q), q)
         self.assertFalse(reply.risky("veux-tu que j'analyse le fichier du plantage ?"))
 
