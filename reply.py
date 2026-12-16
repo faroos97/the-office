@@ -127,6 +127,9 @@ def _bare(text):
 
 
 _RULE = re.compile("─{10}")
+# The sign in front of the prompt: ❯, or > in a plain Windows console. The space after it
+# does not break, unlike the one after the same sign in a menu or a permission.
+_SIGN = re.compile("[❯>]\xa0")
 
 
 def prompt_box(lines, x, y):
@@ -142,7 +145,7 @@ def prompt_box(lines, x, y):
     while end < len(lines) and not _RULE.search(lines[end]):
         end += 1
     if top < 0 or end >= len(lines) or not (top < y < end) \
-            or not lines[top + 1].startswith("❯"):
+            or not _SIGN.match(lines[top + 1]):
         return None
     rows = [" " + ln[1:] if i == 0 else ln for i, ln in enumerate(lines[top + 1:end])]
     at = y - top - 1

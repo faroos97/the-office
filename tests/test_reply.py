@@ -20,7 +20,8 @@ RULE, WIDTH = "─" * 60, 60
 class Screen:
     """Claude Code's prompt: text, cursor, and what it does with the keys it gets."""
 
-    def __init__(self, text="", at=None, ghost="", shown=True):
+    def __init__(self, text="", at=None, ghost="", shown=True, sign="❯"):
+        self.sign = sign
         self.text, self.at = text, len(text) if at is None else at
         self.ghost, self.shown, self.sent, self.keys = ghost, shown, [], []
         self.on_paste = lambda: None
@@ -30,7 +31,7 @@ class Screen:
             return ["Do you want to proceed?", " ❯ 1. Yes", "   2. No", "esc to cancel"], 1, 1
         row = self.text or self.ghost
         rows = [row[i:i + WIDTH] for i in range(0, len(row), WIDTH)] or [""]
-        lines = ["● answer", RULE] + [("❯ " if not i else "  ") + r
+        lines = ["● answer", RULE] + [(self.sign + "\xa0" if not i else "  ") + r
                                       for i, r in enumerate(rows)] + [RULE, "  footer"]
         y = min(self.at // WIDTH, len(rows) - 1)
         return lines, 2 + self.at - y * WIDTH, 2 + y
@@ -59,6 +60,18 @@ class Typing(unittest.TestCase):
         for s in (Screen(), Screen(ghost='Try "fix"', at=0), Screen(ghost="lance les tests", at=0)):
             self.assertEqual(type_into(s), "sent")
             self.assertEqual(s.sent, ["Oui, à ta question : « on part ? »."])
+
+    def test_plain_console(self):
+        """Claude Code draws > instead of ❯ in a console without TERM or Windows Terminal."""
+        s = Screen(sign=">")
+        self.assertEqual((type_into(s), len(s.sent)), ("sent", 1))
+        s = Screen("mon brouillon", sign=">")
+        self.assertEqual((type_into(s), s.keys), ("draft", []))
+
+    def test_a_menu_between_two_rules_is_not_the_prompt(self):
+        for sign in "❯>":
+            lines = [RULE, sign + " 1. Yes", "  2. No", RULE]
+            self.assertIsNone(reply.prompt_box(lines, 2, 1))
 
     def test_long_text_on_several_lines(self):
         s = Screen()

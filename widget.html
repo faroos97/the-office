@@ -185,6 +185,8 @@ svg text.y{fill:#fff}
 <div id="toast" class="toast" role="status" hidden></div>
 <script nonce="@@NONCE@@">"use strict";
 /* Tout texte venu d'un agent ou de GitHub passe par esc() avant d'entrer dans la page. */
+/* Le gras du markdown, sur un texte déjà échappé : rien d'autre ne devient du HTML. */
+function bold(s){return esc(s).replace(/\*\*([^\n]+?)\*\*/g,"<b>$1</b>").replace(/\*\*/g,"");}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return "&#"+c.charCodeAt(0)+";";});}
 function $(s,r){return (r||document).querySelector(s);}
 function $$(s,r){return [].slice.call((r||document).querySelectorAll(s));}
@@ -272,7 +274,7 @@ function answer(x){
  talk=x.origin==="agent"?'<button class="lnk" data-do="session" data-sid="'+esc(x.session_id)+'">Ouvrir la conversation</button>':'<button class="lnk" data-do="boss">Ouvrir la conversation</button>',
  late=(x.remind?'<button class="b" data-do="later" data-until=""'+at+'>Remettre maintenant</button>':"")+lateBox("q"+n,'data-do="later"'+at),
  off='<button class="lnk" data-do="drop"'+at+'>Retirer de la liste</button> <span class="meta">sans prévenir personne'+(q?", et sans dire oui":"")+'</span>';
- if(x.said)h+='<details class="said" data-k="said'+n+'"'+(opened["said"+n]===false?"":" open")+'><summary>Sa dernière réponse</summary><div tabindex="0">'+esc(x.said)+'</div></details>';
+ if(x.said)h+='<details class="said" data-k="said'+n+'"'+(opened["said"+n]===false?"":" open")+'><summary>Sa dernière réponse</summary><div tabindex="0">'+bold(x.said)+'</div></details>';
  if(go)return h+'<div class="state"><b>'+(s.state==="waiting"?"En attente d'envoi à ":s.state==="typing"?"Envoi en cours à ":"Envoyée à ")+esc(s.to)+'</b><p>« '+esc(s.say)+' »</p><p class="meta">'+(s.state==="sent"?"J'attends de la voir dans sa conversation.":esc(s.note)||"Vérification de sa fenêtre.")+'</p>'+(s.state==="waiting"?'<button class="b" data-do="cancel"'+at+'>Annuler l\'envoi</button>':"")+'</div><p class="links">'+talk+'</p>';
  if(s&&s.state==="failed")h+='<div class="why" role="alert"><b>Pas envoyée.</b> '+esc(s.note)+' Ton texte est gardé.</div>';
  else if(x.draft&&!s)h+='<p class="warn">Ce texte n\'a pas été envoyé. Envoie-le, ou change-le.</p>';

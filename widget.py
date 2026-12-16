@@ -560,7 +560,9 @@ class Store:
             now = self._good(s)
             return bool(now) and now["pid"] == live["pid"] and now["status"] == "idle"
         got = self.type(live["pid"], s["message"], still_good)
-        log("reply Q%d to pid %s: %s" % (s["num"], live["pid"], got))
+        if got != s.get("got"):                  # it tries again every second or so
+            log("reply Q%d to pid %s: %s" % (s["num"], live["pid"], got))
+        s["got"] = got
         if got == "sent":
             s.update(state="sent", note="")
         elif got == "stuck":
@@ -568,9 +570,10 @@ class Store:
                           " écrit sans être envoyé : ouvre la conversation pour regarder.")
         else:
             s.update(state="waiting", note={
-                "draft": "Un texte est en cours d'écriture dans sa fenêtre. Il reste intact ; la"
-                         " réponse attend.",
-                "busy": "Sa fenêtre n'est pas à son invite."}.get(got, "Nouvelle vérification."))
+                "draft": "Il y a du texte non envoyé dans la fenêtre. Il reste intact. Envoie-le ou"
+                         " efface-le, et ta réponse partira.",
+                "busy": "Je ne reconnais pas l'invite dans sa fenêtre, donc je n'y écris rien."
+                        " Ouvre la conversation pour regarder."}.get(got, "Nouvelle vérification."))
 
     def _check(self, s):
         if reply.received(s["path"], s["offset"], s["message"]):
