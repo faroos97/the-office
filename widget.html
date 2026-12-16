@@ -171,6 +171,7 @@ svg text.y{fill:#fff}
 .det .say .ans{flex:1;min-width:0;margin:0}
 .to{margin-top:16px;font-size:15px}
 .how{white-space:pre-line}
+.help{margin-top:8px}
 .links{margin-top:14px}
 .said{margin-top:12px}
 .said summary,.why summary{font-size:15px;font-weight:700}
@@ -269,18 +270,18 @@ function err(key){var e=errs[key];return e?'<div class="why" role="alert">'+esc(
 function answer(x){
  var n=x.num,s=x.send,q=x.kind==="question",to=esc(x.to),at=' data-num="'+n+'"',go=s&&(s.state==="waiting"||s.state==="typing"||s.state==="sent"),v=("a"+n) in drafts?drafts["a"+n]:x.draft,h="",
  talk=x.origin==="agent"?'<button class="lnk" data-do="session" data-sid="'+esc(x.session_id)+'">Ouvrir la conversation</button>':'<button class="lnk" data-do="boss">Ouvrir la conversation</button>',
- late='<div class="acts">'+(x.remind?'<button class="b" data-do="later" data-until=""'+at+'>Remettre maintenant</button>':"")+lateBox("q"+n,'data-do="later"'+at)+'</div>',
+ late=(x.remind?'<button class="b" data-do="later" data-until=""'+at+'>Remettre maintenant</button>':"")+lateBox("q"+n,'data-do="later"'+at),
  off='<button class="lnk" data-do="drop"'+at+'>Retirer de la liste</button> <span class="meta">sans prévenir personne'+(q?", et sans dire oui":"")+'</span>';
  if(x.said)h+='<details class="said" data-k="said'+n+'"'+(opened["said"+n]===false?"":" open")+'><summary>Sa dernière réponse</summary><div tabindex="0">'+esc(x.said)+'</div></details>';
  if(go)return h+'<div class="state"><b>'+(s.state==="waiting"?"En attente d'envoi à ":s.state==="typing"?"Envoi en cours à ":"Envoyée à ")+esc(s.to)+'</b><p>« '+esc(s.say)+' »</p><p class="meta">'+(s.state==="sent"?"J'attends de la voir dans sa conversation.":esc(s.note)||"Vérification de sa fenêtre.")+'</p>'+(s.state==="waiting"?'<button class="b" data-do="cancel"'+at+'>Annuler l\'envoi</button>':"")+'</div><p class="links">'+talk+'</p>';
  if(s&&s.state==="failed")h+='<div class="why" role="alert"><b>Pas envoyée.</b> '+esc(s.note)+' Ton texte est gardé.</div>';
  else if(x.draft&&!s)h+='<p class="warn">Ce texte n\'a pas été envoyé. Envoie-le, ou change-le.</p>';
- if(x.moved)return h+'<p class="warn">'+to+' est passé à autre chose depuis cette question. Le widget ne peut plus y répondre.</p>'+(v?'<p>Ton texte : « '+esc(v)+' »</p>':"")+err("q"+n)+late+'<p class="links">'+talk+'<br>'+off+'</p>';
+ if(x.moved)return h+'<p class="warn">'+to+' est passé à autre chose depuis cette question. Le widget ne peut plus y répondre.</p>'+(v?'<p>Ton texte : « '+esc(v)+' »</p>':"")+err("q"+n)+'<div class="acts">'+late+'</div><p class="links">'+talk+'<br>'+off+'</p>';
  h+='<p class="to">'+(q?"Ta réponse part à : ":"Envoyé à : ")+'<b>'+to+'</b></p>';
  if(q&&x.yes_no)h+='<div class="yn"><button class="b go" data-do="reply" data-how="oui"'+at+'>Oui</button><button class="b go no" data-do="reply" data-how="non"'+at+'>Non</button></div>';
  h+='<label>'+(q?(x.yes_no?"Ou écris ta réponse à ":"Écris ta réponse à ")+to:"Commentaire pour "+to+" (facultatif)")+'<span class="say"><input class="ans" data-draft="a'+n+'" data-enter="'+(q?"texte":"fait")+'"'+at+' maxlength="450" value="'+esc(v||"")+'">'+(q?'<button class="b pri" data-do="reply" data-how="texte"'+at+'>Envoyer</button>':"")+'</span></label>'+err("q"+n)+
- '<p class="meta">'+(q?"Ta réponse arrive dans sa conversation comme si tu l'avais tapée. La question se ferme quand elle est reçue, et ta réponse reste dans les décisions."+(x.confirm?" Sujet sensible : Windows te demandera de confirmer.":""):"« C'est fait » prévient "+to+" avec ton commentaire, puis ferme cet élément.")+'</p>'+
- '<div class="acts">'+(q?'<button class="b" data-do="reply" data-how="fait"'+at+'>C\'est fait</button>':'<button class="b pri" data-do="reply" data-how="fait"'+at+'>C\'est fait</button>')+'</div>'+late+'<p class="links">'+talk+'<br>'+off+'</p>';
+ '<p class="meta help">'+(q?"Ta réponse arrive dans sa conversation comme si tu l'avais tapée. La question se ferme quand elle est reçue, et ta réponse reste dans les décisions."+(x.confirm?" Sujet sensible : Windows te demandera de confirmer.":""):"« C'est fait » prévient "+to+" avec ton commentaire, puis ferme cet élément.")+'</p>'+
+ '<div class="acts">'+(q?'<button class="b" data-do="reply" data-how="fait"'+at+'>C\'est fait</button>':'<button class="b pri" data-do="reply" data-how="fait"'+at+'>C\'est fait</button>')+late+'</div><p class="links">'+talk+'<br>'+off+'</p>';
  return h;}
 function detail(key){
  var c=key.indexOf(":"),k=key.slice(0,c),v=key.slice(c+1),x;
