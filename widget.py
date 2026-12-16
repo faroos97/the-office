@@ -9,7 +9,7 @@ still needs nothing.
     pythonw widget.py
 
 Merging a pull request. Only this process can ask for it, through the window's own
-bridge: there is no server here, no command, no file that starts one. Each merge is one
+bridge: no server route, no command, no file starts one. Each merge is one
 pull request, read again from GitHub at the click, refused when blockers() says so, then
 confirmed in a native Windows dialog that names the repository, the number and the title,
 and sent with --match-head-commit on the version that was displayed. Never --admin.
@@ -19,7 +19,9 @@ by itself, or click for the operator. Only a separate account or a GitHub branch
 Answering a question works the same way: a click here, then reply.py types the answer into
 the console of the session that asked. An answer that has to wait is held in memory only.
 Its text is also kept in office.db so that it is never lost, but nothing is ever sent from
-there: after a restart the operator has to click again.
+there: after a restart the operator has to click again. With a "phone" entry in
+second_brain.json, one paired phone can also answer, through phone.py: it puts the answer
+in the same waiting line, after the same checks, and can do nothing else.
 """
 import contextlib
 import ctypes
@@ -39,6 +41,7 @@ import webbrowser
 from ctypes import wintypes
 
 import brain
+import phone
 import prs
 import reply
 import transcripts
@@ -168,7 +171,7 @@ class Store:
         self.pr_error, self.pr_at = {}, 0
         self.board, self.board_at = None, 0
         self.lock, self.merging = threading.RLock(), threading.Lock()
-        self.snapshot, self.rev = {}, ""
+        self.snapshot, self.rev, self.refreshed = {}, "", 0
         self.starting, self.launched = threading.Lock(), 0
         self.sends, self.replying = {}, threading.Lock()     # answers on their way, by number
         self.type = reply.send
@@ -381,7 +384,7 @@ class Store:
                     for d in self.departments]}
         rev = hashlib.sha1(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
         with self.lock:
-            self.snapshot, self.rev = data, rev
+            self.snapshot, self.rev, self.refreshed = data, rev, now
         return data
 
     # -------- the floor manager
@@ -912,6 +915,16 @@ class Bridge:
             return True
         return self._app.write(put)
 
+    # -------- the phone: a code is only made by a click here
+    def phone(self):
+        return self._app.phone.status()
+
+    def phone_code(self):
+        return self._app.phone.new_code() if self._app.phone.server else None
+
+    def phone_remove(self):
+        return self._app.phone.remove()
+
     def merge(self, repo, number, sha):
         got = self._app.store.merge(repo, number, sha,
                                     lambda text: confirm_native(text, self._pane.hwnd))
@@ -924,6 +937,7 @@ class App:
         self.store, self.split, self.panes = store, False, []
         self._wake, self._prs_now, self._stop = threading.Event(), True, False
         self.send_now = threading.Event()
+        self.phone = phone.Phone(store, self.send_now.set)
 
     # -------- windows
     def _open(self, key, view):
@@ -1043,6 +1057,7 @@ class App:
         self._open("main", "moi")
         threading.Thread(target=self.loop, daemon=True).start()
         threading.Thread(target=self.sender, daemon=True).start()
+        self._try(self.phone.start)          # off unless second_brain.json sets it up
         webview.start(http_server=False, private_mode=True, debug=False)
         self._stop = True
 

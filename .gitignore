@@ -37,4 +37,7 @@ model_log.jsonl
 
 # The second brain widget: your own repositories, departments and backup folder
 /second_brain.json
+
+# The paired phone (hashes of its tokens)
+/phone.json*
 /*.log.old
