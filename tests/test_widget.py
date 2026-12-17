@@ -115,7 +115,7 @@ class Merge(Base):
             self.assertEqual(gh.calls, [])
 
     def test_the_confirmation_names_the_work_left(self):
-        for got, says in (((None, True), "Rien n'est vérifié"), (([], True), "rien trouvé qui manque"),
+        for got, says in (((None, True), "Rien n'est vérifié"), (([], True), "pas une preuve"),
                           (([], False), "PAS VÉRIFIÉ"),
                           ((["1 commit pas sur GitHub"], False), "TRAVAIL PAS ENVOYÉ")):
             with mock.patch("widget.left_behind", return_value=got):
@@ -282,9 +282,9 @@ class Places(Base):
                         mock.patch("transcripts.typed_at", return_value=typed):
                     items = s.refresh()["items"]
                 self.assertEqual([x["num"] for x in items[place]], [num], (text, typed))
-        for text in ("ÉTAT : FINI : tout est prêt", "ÉTAT : QUESTION : et le vert ?"):
+        for text, n in (("ÉTAT : FINI : message lu", 0), ("ÉTAT : QUESTION : et le vert ?", 1)):
             with mock.patch.object(s, "last_answer", return_value=(text, False)):
-                self.assertEqual(len(s.refresh()["items"]["depassees"]), 1, text)
+                self.assertEqual(len(s.refresh()["items"]["depassees"]), n, text)
         s.sends[num] = {"state": "sent", "note": "", "say": "Oui", "to": "Trois"}
         with mock.patch.object(s, "last_answer", return_value=("C'est fait.", False)), \
                 mock.patch.object(s, "recover"):

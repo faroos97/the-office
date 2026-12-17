@@ -295,7 +295,7 @@ function rLate(x){return {key:"q:"+x.num,t:x.text,m:(x.due?(x.kind==="rencontre"
 function list(L,f,none){return L.length?'<ul class="rows">'+L.map(function(x){return '<li>'+row(f(x))+'</li>';}).join("")+'</ul>':'<p class="empty">'+none+'</p>';}
 function openBtn(sid,t,pri){return sid?'<button class="b'+(pri?" pri":"")+'" data-do="session" data-sid="'+esc(sid)+'">'+t+'</button>':"";}
 function lists(k){var i=I(),L={ques:["Questions",D.asks.concat(i.questions),rW],bloc:["Blocages",i.blocages,rI],ech:["Échéances et rencontres",i.echeances,rI],later:["Reportées",i.plus_tard,rLate],gone:["Questions dépassées",i.depassees,rI],dec:["Historique, déjà réglé",i.decisions,rD],ag:["Agents fermés",D.closed,rA],pr:["PR ouvertes",livePr(),rP],prlater:["PR en attente",waitPr(),rP]}[k];
- return L?'<h3>'+L[0]+" ("+L[1].length+')</h3>'+(k==="gone"?'<p class="meta">Tu as réécrit à ces agents depuis, ou ils disent avoir fini ou demandent autre chose. Retire-les, ou ouvre la conversation.</p>':"")+list(L[1],L[2],k==="pr"?noPr():"Rien ici pour le moment."):"";}
+ return L?'<h3>'+L[0]+" ("+L[1].length+')</h3>'+(k==="gone"?'<p class="meta">Tu as réécrit à ces agents depuis, ou ils demandent autre chose. Retire-les, ou ouvre la conversation.</p>':"")+list(L[1],L[2],k==="pr"?noPr():"Rien ici pour le moment."):"";}
 function err(key){var e=errs[key];return e?'<div class="why" role="alert">'+esc(e.text)+(e.tech?'<details><summary>Détail technique</summary>'+esc(e.tech)+'</details>':"")+'</div>':"";}
 /* Répondre : le destinataire est écrit avant le clic, et l'état de l'envoi reste dans la fiche. */
 function answer(x){

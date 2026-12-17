@@ -550,7 +550,7 @@ class Store:
 
     def went_on(self, x):
         got = tree.declared(x["said"] or "")
-        if got and got[0] != "pause":
+        if got and got[0] == "question":
             return True
         return transcripts.typed_at(transcript_of(x["session_id"])) > x["last_asked"] \
             and not self.still_waits(x["said"])
@@ -586,8 +586,8 @@ class Store:
                 if x["state"] == "open":
                     x.update(self.answerable(x, boss_sid))
                 x.pop("cwd")
-        # Left behind: the operator wrote to the agent since, or it says it is done or asks
-        # something else. Another agent waking it, or a pause, answers nothing.
+        # Left behind: the operator wrote to the agent since, or it asks something else.
+        # Another agent waking it, a pause or "done" answers nothing.
         going = [x for x in items["questions"] if x.get("moved") and self.went_on(x)
                  and (x["send"] or {}).get("state") not in ("waiting", "typing", "sent")]
         items["questions"] = [x for x in items["questions"] if x not in going]
@@ -970,7 +970,7 @@ class Store:
             " Rien n'est vérifié." if left is None \
             else "ATTENTION : TRAVAIL LOCAL PAS VÉRIFIÉ. Ce PC a une copie de cette branche," \
             " mais git n'a pas pu la comparer à GitHub." if not left and not sure \
-            else "Travail local : rien trouvé qui manque sur GitHub." if not left else \
+            else "Travail local : rien trouvé pour cette branche sur ce PC. Ce n'est pas une preuve." if not left else \
             "ATTENTION : TRAVAIL PAS ENVOYÉ. Ce PC a encore pour cette PR : %s. Cette fusion" \
             " ne les prendra pas." % ", ".join(left)
         if not confirm("Fusionner cette PR ?\n\nDépôt : %s\nNuméro : #%d\nTitre : %s\n\n"
