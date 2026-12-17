@@ -447,6 +447,15 @@ class Window(unittest.TestCase):
         with open(widget.PAGE, "w") as f:
             f.write("another")
         self.assertTrue(widget.Bridge(p).hello()["old"])
+        with open(widget.PAGE, "w") as f:                # back to the same text
+            f.write("one")
+        os.utime(widget.PAGE, (1, 1))
+        self.assertFalse(widget.Bridge(p).hello()["old"])
+
+    def test_the_version_looks_only_at_what_the_widget_runs(self):
+        names = {os.path.basename(f) for f in widget.files_used()}
+        self.assertLessEqual({"widget.py", "reply.py", "phone.py", "widget.html"}, names)
+        self.assertNotIn("runner.py", names)
 
     def test_without_git_the_version_is_the_date_of_the_files(self):
         def none(*_, **__):

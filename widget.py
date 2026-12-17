@@ -71,14 +71,31 @@ def log(text):
             f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
 
 
-def files_stamp():
-    """Changes when the code on the disk does: a widget already open still runs the old one."""
+def files_used():
+    """The page and the modules this program runs, not the rest of The Office."""
+    mine = {os.path.abspath(f) for f in (getattr(m, "__file__", None)
+                                         for m in list(sys.modules.values())) if f}
+    return sorted(f for f in mine if os.path.dirname(f) == HERE) + [PAGE]
+
+
+def files_stamp(files):
+    """(size, time) of each file, None for one that cannot be read."""
     out = []
-    for p in sorted(glob.glob(os.path.join(HERE, "*.py"))) + [PAGE]:
-        with contextlib.suppress(OSError):
+    for p in files:
+        try:
             st = os.stat(p)
-            out.append((p, st.st_size, st.st_mtime_ns))
+            out.append((st.st_size, st.st_mtime_ns))
+        except OSError:
+            out.append(None)
     return out
+
+
+def files_hash(files):
+    h = hashlib.sha256()
+    for p in files:
+        with open(p, "rb") as f:
+            h.update(hashlib.sha256(f.read()).digest())
+    return h.digest()
 
 
 def version(run=subprocess.run):
@@ -89,7 +106,7 @@ def version(run=subprocess.run):
                 text=True, timeout=10, creationflags=_HIDDEN)
         sha, at = (r.stdout or "").split()
         return {"id": sha, "at": int(at)}
-    return {"id": "", "at": max((s[2] for s in files_stamp()), default=0) // 10**9}
+    return {"id": "", "at": max((s[1] for s in files_stamp(files_used()) if s), default=0) // 10**9}
 
 
 def transcript_of(sid):
@@ -1055,7 +1072,10 @@ class App:
         self.send_now = threading.Event()
         self.phone = phone.Phone(store, self.send_now.set)
         self._ended, self._saved = False, None
-        self._files, self.version = files_stamp(), version()
+        self._files, self.version = files_used(), version()
+        self._stamp, self._hash, self._old = files_stamp(self._files), None, False
+        with contextlib.suppress(OSError):
+            self._hash = files_hash(self._files)
         # The small formats stay in front. The large one does not, unless asked: it would
         # hide the terminal it opens.
         self.places, self.pins = {}, {"small": True, "wide": False}
@@ -1071,8 +1091,14 @@ class App:
                     "corners": {k: (int(x), int(y)) for k, (x, y) in p["corners"].items()}}
 
     def old(self):
-        """True when the files changed since this window started: it must be reopened."""
-        return files_stamp() != self._files
+        """True when the code on the disk is no longer the one that runs: the window must be
+        reopened. Read again only when a file was written, and then by its contents."""
+        now = files_stamp(self._files)
+        if now != self._stamp:
+            with contextlib.suppress(OSError):       # being replaced: at the next call
+                self._old = files_hash(self._files) != self._hash
+                self._stamp = now
+        return self._old
 
     # -------- windows
     def pinned(self, fmt):

@@ -26,6 +26,7 @@ button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid
 .grip .sp{flex:1;align-self:stretch;min-width:22px;display:flex;align-items:center;padding-left:10px;font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden}
 .ver{margin-left:9px;font-size:13px;font-weight:500;color:var(--ink2)}
 .ver.old{font-weight:800;color:var(--ask)}
+.ver:only-child{margin-left:0;letter-spacing:-.2px}
 .seg{display:flex;padding:2px;border-radius:7px;background:#DFE3DC}
 .seg button{height:27px;padding:0 9px;border:0;border-radius:5px;background:none;font-size:14px;font-weight:700}
 .seg button[aria-pressed=true]{background:var(--ink);color:#fff}
@@ -327,14 +328,14 @@ function deptLists(d){return '<h4 id="att">Ce qui attend ('+d.wait.length+')</h4
 function vmark(){if(!ver)return "";var d=new Date(ver.at*1000),t=ver.at?day(ver.at)+", "+d.getHours()+" h "+("0"+d.getMinutes()).slice(-2):"inconnue";
  return '<span class="ver'+(old?" old":"")+' pywebview-drag-region" title="'+esc(old?"Une nouvelle version est installée. Ferme ce widget et rouvre-le pour l'avoir.":"Version "+(ver.id||"sans numéro")+" du "+t)+'">'+esc(old?"Ferme et rouvre":"v. "+t)+'</span>';}
 function grip(){var n=I().questions.length,b=I().blocages.length,R=" pywebview-drag-region",S=split?"":'<div class="seg pywebview-drag-region" role="group" aria-label="Vue"><button data-view="moi" aria-pressed="'+(view==="moi")+'">Moi</button><button data-view="ent" aria-pressed="'+(view==="ent")+'">Entreprise</button></div>';
- var txt=fmt==="fold"?(n||b?'<span class="sig pywebview-drag-region">'+(n+b)+'</span>&nbsp;'+(b?"à régler":"à répondre"):"Rien n'attend"):split?(view==="moi"?"Moi":"Entreprise"):"Second brain",jd=split?"join":"split",jt=split?"Réunir en une fenêtre":"Séparer en deux fenêtres";
+ var txt=fmt==="fold"?old?"":(n||b?'<span class="sig pywebview-drag-region">'+(n+b)+'</span>&nbsp;'+(b?"à régler":"à répondre"):"Rien n'attend"):split?(view==="moi"?"Moi":"Entreprise"):"Second brain",jd=split?"join":"split",jt=split?"Réunir en une fenêtre":"Séparer en deux fenêtres";
  var sp='<span class="sp pywebview-drag-region">',pt=pin?"Épinglé : toujours devant les autres fenêtres. Cliquer pour désépingler":"Épingler : garder devant les autres fenêtres",
   F=["fold","compact","bar","wide"].filter(function(k){return k!==fmt&&!(k==="bar"&&view==="ent")&&!(fmt==="fold"&&k!=="compact");}).map(function(k){return '<button class="ic" data-fmt="'+k+'" aria-label="'+FN[k]+'" title="'+FN[k]+'">'+ICO[k]+'</button>';}).join("")+
  (fmt==="fold"?"":'<button class="ic" data-do="'+jd+'" aria-label="'+jt+'" title="'+jt+'">'+ICO[jd]+'</button>'),
   P='<button class="ic" data-do="pin" aria-pressed="'+pin+'" aria-label="Épingler devant les autres fenêtres" title="'+pt+'">'+ICO.pin+'</button>',
   Q='<button class="ic" data-do="quit" aria-label="Fermer le widget" title="Fermer le widget">'+ICO.x+'</button>';
  if(fmt==="compact")return '<div class="grip two'+R+'"><div class="gr'+R+'">'+sp+txt+vmark()+'</span>'+P+Q+'</div><div class="gr'+R+'">'+S+sp+'</span>'+F+'</div></div>';
- return '<div class="grip'+R+'">'+S+sp+txt+(fmt==="wide"?vmark():"")+'</span>'+F+P+Q+'</div>';}
+ return '<div class="grip'+R+'">'+S+sp+txt+(fmt==="wide"||fmt==="fold"&&old?vmark():"")+'</span>'+F+P+Q+'</div>';}
 function notes(){var e=Object.keys(D.pr_error),h="";if(!D.board)h+="Le tableau The Office ne répond pas : les agents ne sont pas à jour. ";if(e.length)h+="GitHub n'a pas répondu pour "+e.map(short).join(", ")+".";return h?'<p class="note">'+esc(h)+'</p>':"";}
 function cols(w,h,inner){return notes()+'<div class="cols"><div class="scroll"><div class="stage" style="width:'+w+'px;height:'+h+'px">'+inner+'</div></div><aside class="side det">'+detail(sel[view])+
  '<p style="margin-top:20px">'+(I().plus_tard.length?'<button class="lnk" data-sel="list:later">Reportées ('+I().plus_tard.length+')</button><br>':"")+(waitPr().length?'<button class="lnk" data-sel="list:prlater">PR en attente ('+waitPr().length+')</button><br>':"")+'<button class="lnk" data-do="reload">Actualiser GitHub</button> <span class="meta">'+(D.pr_at?"lu il y a "+span(D.pr_at):"lecture en cours")+'</span><br><button class="lnk" data-do="phone">Téléphone</button></p></aside></div>';}
@@ -443,7 +444,7 @@ function draw(top){
  pick();
  var w=$("#w"),a=$(".scroll"),b=$(".side"),st=[a?a.scrollTop:0,a?a.scrollLeft:0,b&&!top?b.scrollTop:0];
  w.className=fmt==="bar"?"bar":fmt==="wide"?"wide":"small";
- w.innerHTML=grip()+(fmt==="fold"?"":fmt==="bar"?moiBar():fmt==="wide"?(view==="moi"?moiWide():entWide()):(view==="moi"?moiCompact():entCompact()));
+ w.innerHTML=grip()+(fmt==="bar"&&old?'<p class="note"><b>Ferme et rouvre</b> : une nouvelle version est installée.</p>':"")+(fmt==="fold"?"":fmt==="bar"?moiBar():fmt==="wide"?(view==="moi"?moiWide():entWide()):(view==="moi"?moiCompact():entCompact()));
  if(fmt==="bar")barLines();
  a=$(".scroll");b=$(".side");if(a){a.scrollTop=st[0];a.scrollLeft=st[1];}if(b)b.scrollTop=st[2];}
 function say(t,ok){var e=$("#toast");e.textContent=t;e.className="toast"+(ok?"":" bad");e.hidden=false;clearTimeout(say.t);say.t=setTimeout(function(){e.hidden=true;},ok?4000:9000);}
