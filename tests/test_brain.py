@@ -4,12 +4,14 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 import brain  # noqa: E402
+import reply  # noqa: E402
 
 NAMES = {"outils": "exemple/outils", "site": "exemple/site"}
 DAY = 86400
@@ -300,6 +302,259 @@ class Excluded(Base):
             brain.on_hook("Stop", "s9", "C:/x/COURS", None, "ÉTAT : QUESTION : et le 3 ?")
             with brain.connect() as c:
                 self.assertEqual(brain.items(c)["autres"], [])
+
+
+class Quoted(Base):
+    """A yes or a no that quotes the question closes it, only when the operator sent it.
+    Invented data, a database and a conversation apart."""
+    Q = "quelle couleur veux-tu pour le site ?"
+    HUMAN = {"kind": "human"}
+    BAR = {"kind": "plugin", "name": "nexa-prompt-bar", "asUser": True}
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (("DB_PATH", self.db), ("config", lambda path=None: {})):
+            patch = mock.patch.object(brain, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def put(self, text=Q, session="s1", origin="agent", at=NOW):
+        with brain.connect() as c:
+            return brain.add(c, "question", text, origin, at, session)
+
+    def path(self, session):
+        return os.path.join(self.dir, session + ".jsonl")
+
+    def write(self, session, **entry):
+        entry.setdefault("timestamp", datetime.datetime.fromtimestamp(
+            NOW + 60, datetime.timezone.utc).isoformat())
+        with open(self.path(session), "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    def hook(self, event, session="s1", last=None):
+        brain.on_hook(event, session, "C:/x/site", self.path(session), last)
+
+    def send(self, text, session="s1", origin=HUMAN, event="Stop", **entry):
+        self.write(session, type="user", origin=origin,
+                   message={"role": "user", "content": text}, **entry)
+        self.hook(event, session)
+
+    def row(self, num):
+        with brain.connect() as c:
+            return dict(c.execute("SELECT * FROM brain_items WHERE num=?", (num,)).fetchone())
+
+    def yes(self, question=Q):
+        return 'Yes, to your question: "%s"' % question
+
+    def test_exact_yes_or_no_closes(self):
+        for how, form in (("Yes", 'Yes, to your question: "%s"'),
+                          ("No", 'No, to your question: "%s"'),
+                          ("Yes", 'Yes, to your question Q{n}: "%s".'),
+                          ("Oui", "Oui, à ta question : « %s »"),
+                          ("Non", "Non, à ta question : « %s »."),
+                          ("Oui", "Oui, à ta question Q{n} : « %s »."),
+                          ("Non", "  Non, à ta question\u00a0: «\u00a0%s\u00a0»\n")):
+            num = self.put()
+            text = (form % self.Q).replace("{n}", str(num))
+            self.send(text)
+            got = self.row(num)
+            self.assertEqual((got["state"], got["closed_by"], got["answer"]),
+                             ("closed", "reponse", how), text)
+
+    def test_the_bar_a_queued_message_and_the_next_prompt_close(self):
+        num = self.put()
+        self.send(self.yes(), origin=self.BAR)
+        self.assertEqual(self.row(num)["state"], "closed")
+        num = self.put()
+        self.write("s1", type="attachment", attachment={
+            "type": "queued_command", "commandMode": "prompt", "origin": self.HUMAN,
+            "prompt": self.yes()})
+        self.hook("Stop")
+        self.assertEqual(self.row(num)["state"], "closed")
+        num = self.put()
+        self.send([{"type": "text", "text": self.yes()}, {"type": "image"}],
+                  event="UserPromptSubmit")          # a turn stopped with Esc has no Stop
+        self.assertEqual(self.row(num)["state"], "closed")
+
+    def test_only_the_operator_closes(self):
+        num = self.put()
+        wrapped = ("Another Claude session sent a message:\n<cross-session-message from=\"x\">"
+                   "\n%s\n</cross-session-message>" % self.yes())
+        notice = "<task-notification>\n<result>%s</result>\n</task-notification>" % self.yes()
+        peer, task = {"kind": "peer"}, {"kind": "task-notification"}
+        for text in (wrapped, self.yes()):                        # another session
+            self.send(text, origin=peer, isMeta=True)
+            self.send(text, origin=peer)
+        for text in (notice, self.yes()):                         # a notification
+            self.send(text, origin=task)
+        self.write("s1", type="system", subtype="scheduled_task_fire", prompt=self.yes())
+        self.send(self.yes(), origin=None, isMeta=True)           # a scheduled prompt
+        self.send(self.yes(), origin=None)
+        self.send(self.yes(), origin=dict(self.BAR, name="another-mod"))
+        self.send(self.yes(), origin=dict(self.BAR, asUser=False))
+        self.send(self.yes(), isSidechain=True)
+        for origin, mode in ((peer, "prompt"), (task, "task-notification")):
+            self.write("s1", type="attachment", attachment={
+                "type": "queued_command", "commandMode": mode, "origin": origin,
+                "prompt": self.yes()})
+            self.hook("Stop")
+        for text in (wrapped, notice):                  # the envelope, whatever it says
+            self.send(text)
+        self.assertEqual(self.row(num)["state"], "open")
+
+    def test_the_hook_prompt_alone_closes_nothing(self):
+        num = self.put()
+        self.hook("UserPromptSubmit")
+        self.assertEqual(self.row(num)["state"], "open")
+
+    def test_each_message_is_read_once(self):
+        num = self.put()
+        self.send(self.yes())
+        with brain.connect() as c:
+            brain.reopen(c, num)
+        self.hook("Stop")
+        self.assertEqual(self.row(num)["state"], "open")
+
+    def test_asked_again_after_the_answer_stays_open(self):
+        num = self.put(at=NOW + 120)
+        self.send(self.yes())
+        self.assertEqual(self.row(num)["state"], "open")
+
+    def test_asked_again_in_the_same_words_stays_open(self):
+        line = "Voici.\n\nÉTAT : QUESTION : " + self.Q
+        self.write("s1", type="summary")
+        self.hook("Stop", last=line)
+        with brain.connect() as c:
+            first = brain.items(c)["autres"][0]["num"]
+        later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=1)
+        self.write("s1", type="user", origin=self.HUMAN, timestamp=later.isoformat(),
+                   message={"role": "user", "content": self.yes()})
+        time.sleep(1.1)
+        self.hook("Stop", last=line)
+        with brain.connect() as c:
+            left = [x["num"] for x in brain.items(c)["autres"]]
+        self.assertEqual(self.row(first)["state"], "closed")
+        self.assertEqual(len(left), 1)
+        self.assertNotEqual(left[0], first)
+
+    def test_an_error_reading_the_answer_does_not_lose_the_question(self):
+        line = "ÉTAT : QUESTION : " + self.Q
+        began = time.time()
+        num = self.put(at=began - 100)
+        self.write("s1", type="user", origin=self.HUMAN,
+                   timestamp=datetime.datetime.fromtimestamp(
+                       began - 50, datetime.timezone.utc).isoformat(),
+                   message={"role": "user", "content": self.yes()})
+        with mock.patch.object(brain, "close_quoted", side_effect=ValueError("panne")):
+            self.hook("Stop", last=line)
+        with brain.connect() as c:
+            self.assertIsNone(brain.get_meta(c, "brain:quoted:s1"))   # read again later
+        self.assertGreater(self.row(num)["last_asked"], began - 1)     # the Stop went on
+        self.hook("UserPromptSubmit")
+        self.assertEqual(self.row(num)["state"], "open")   # that Yes was for the time before
+
+    def test_what_reply_compose_writes_closes(self):
+        for how, numbered in (("oui", True), ("non", False)):
+            num = self.put()
+            self.send(reply.compose(how, self.row(num), "", numbered))
+            self.assertEqual(self.row(num)["state"], "closed")
+
+    def test_spaces_are_read_as_add_reads_them(self):
+        num = self.put("on   part\nce soir ?")
+        self.send(self.yes("on part   ce soir ?"))
+        self.assertEqual(self.row(num)["state"], "closed")
+
+    def test_marks_are_ignored_on_both_sides(self):
+        for stored, quoted in (("je lance build.py ce soir ?", "je lance `build.py` ce soir ?"),
+                               ("je lance build.py ce soir ?",
+                                "je  **lance** __build.py__ ce soir ?"),
+                               ("je lance **build.py** ce soir ?", "je lance build.py ce soir ?")):
+            num = self.put(stored)
+            self.send(self.yes(quoted))
+            self.assertEqual(self.row(num)["state"], "closed", quoted)
+
+    def test_nearly_the_same_stays_open_without_the_marks(self):
+        num = self.put("je lance build.py ce soir ?")
+        for quoted in ("je lance `build.py` ce soir", "je lance `build,py` ce soir ?",
+                       "je **relance** build.py ce soir ?", "je lance *build.py* ce soir ?",
+                       "je lance `build .py` ce soir ?"):
+            self.send(self.yes(quoted))
+            self.assertEqual(self.row(num)["state"], "open", quoted)
+
+    def test_the_line_as_the_prompt_bar_sends_it(self):
+        """nexa-prompt-bar (hooks/logic.ts) quotes what follows "ÉTAT : QUESTION :", raw."""
+        raw = "veux-tu que je lance `build.py` sur **la copie** __de test__ ?"
+        for how, sid in (("Yes", "s1"), ("No", "s2")):
+            self.write(sid, type="summary")
+            self.hook("Stop", sid, "Voici le plan.\n\nÉTAT : QUESTION : " + raw)
+            with brain.connect() as c:
+                num = brain.items(c)["autres"][0]["num"]
+            later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=5)
+            self.send('%s, to your question: "%s"' % (how, raw), sid, self.BAR,
+                      timestamp=later.isoformat())
+            self.assertEqual((self.row(num)["state"], self.row(num)["answer"]), ("closed", how))
+
+    def test_floor_manager_question_closes(self):
+        with brain.connect() as c:
+            brain.set_meta(c, "manager", "boss")
+        num = self.put(session="boss", origin="orchestrateur")
+        self.send(self.yes(), "boss")
+        self.assertEqual(self.row(num)["state"], "closed")
+
+    def test_anything_else_stays_open(self):
+        num = self.put()
+        for text in (self.yes("quelle couleur veux-tu pour le logo ?"),
+                     self.yes("quelle couleur veux-tu pour le site"),
+                     self.yes("Quelle couleur veux-tu pour le site ?"),
+                     'Yes, to your question Q999: "%s"' % self.Q,
+                     self.yes() + " but not now",
+                     "Oui, à ta question : « %s ». Précision : plus tard" % self.Q,
+                     'Maybe, to your question: "%s"' % self.Q,
+                     "Ma réponse à ta question : « %s ». Réponse : bleu" % self.Q,
+                     "> Oui, à ta question : « %s »" % self.Q,
+                     self.Q, "oui", ""):
+            self.send(text)
+            self.assertEqual(self.row(num)["state"], "open", text)
+
+    def test_long_blank_text_is_read_fast(self):
+        self.put()
+        for start in ("Oui, à ta question : « ", 'Yes, to your question: "'):
+            for blank in (" ", "\n", "» ", '" '):
+                text = start + blank * 60000 + "x"
+                began = time.monotonic()
+                with brain.connect() as c:
+                    self.assertIsNone(brain.close_quoted(c, text, "s1", NOW + 60))
+                self.assertLess(time.monotonic() - began, 1, (start, blank))
+
+    def test_another_session_is_left_alone(self):
+        num = self.put()
+        self.send(self.yes(), "s2")
+        self.assertEqual(self.row(num)["state"], "open")
+
+    def test_two_matches_close_nothing(self):
+        first = self.put()
+        second = self.put(origin="manuel")
+        self.send(self.yes())
+        self.assertEqual([self.row(n)["state"] for n in (first, second)], ["open", "open"])
+
+    def test_closed_question_is_not_touched(self):
+        num = self.put()
+        with brain.connect() as c:
+            brain.close(c, num, "clic", "plus tard", NOW)
+        self.send(self.yes())
+        got = self.row(num)
+        self.assertEqual((got["closed_by"], got["answer"], got["closed"]),
+                         ("clic", "plus tard", NOW))
+
+    def test_a_database_error_does_not_stop_the_message(self):
+        with open(self.db, "wb") as f:
+            f.write(b"not a database " * 100)
+        data = {"session_id": "s1", "hook_event_name": "UserPromptSubmit", "prompt": self.yes()}
+        env = dict(os.environ, OFFICE_DB=self.db, OFFICE_PORT="1")
+        got = subprocess.run([sys.executable, os.path.join(ROOT, "hook.py")], env=env,
+                             input=json.dumps(data).encode("utf-8"), capture_output=True,
+                             timeout=30)
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (0, b"", b""))
 
 
 if __name__ == "__main__":

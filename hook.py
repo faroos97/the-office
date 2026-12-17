@@ -25,7 +25,9 @@ three things:
 
   5. Second brain (brain.py): puts the floor manager's open questions, five at most, at
      the top of its context after a start, a resume or a compaction, and keeps the list
-     up to date when a turn ends. This reads office.db directly and runs before the
+     up to date when a turn ends. A yes or a no that quotes one of those
+     questions, typed by the operator, closes it (read from the conversation, here,
+     not sent anywhere). This reads office.db directly and runs before the
      report above, so it works while the server is down.
 
 Wire it for: SessionStart, UserPromptSubmit, PostToolUse, Notification, Stop, SessionEnd
