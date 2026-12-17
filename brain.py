@@ -3,13 +3,15 @@
 
 One table, `brain_items`: the numbered questions (Q12) the floor manager and the other
 agents ask with their ÉTAT line, plus blockers and deadlines. An open item is closed by
-exactly three things, never by the next message or by silence:
+exactly four things, never by just any next message or by silence:
 
   1. the floor manager writes a line   RÉPONDU : Q12 | the answer
      (or   REPORTÉ : Q12 | 2026-12-18   to bring it back later);
   2. the operator clicks in the widget;
   3. a checked fact: the question asks ONLY to merge pull requests it names with their
-     repository, and GitHub says every one of them is merged or closed.
+     repository, and GitHub says every one of them is merged or closed;
+  4. the operator's message is a yes or a no that quotes, word for word, one question of
+     the session that receives it (close_quoted).
 
 Forgetting to mark an answer therefore leaves one question too many on the screen, never
 one that disappeared. No model is called. Standard library only. Nothing in this file can
@@ -596,8 +598,33 @@ def brief(conn, now=None):
     return "\n".join(lines + [how])
 
 
+# ---------------------------------------------------------------- a yes or a no that quotes
+# The forms of reply.compose (French) and of the prompt bar (English), as the whole message:
+# one with a precision, or with anything else around it, is left to whoever reads it.
+_QUOTED = re.compile(r'(?:(?P<en>Yes|No),\s+to\s+your\s+question(?:\s+Q(?P<n>\d+))?\s*:\s*"(?P<q>.+)"'
+                     r"|(?P<fr>Oui|Non),\s+à\s+ta\s+question(?:\s+Q(?P<n2>\d+))?\s*:\s*"
+                     r"«\s*(?P<q2>.+?)\s*»)\s*\.?", re.DOTALL)
+
+
+def close_quoted(conn, prompt, session_id):
+    """Close the question this message answers by quoting it. Only an open question of the
+    same session, with exactly that text, and only when there is one; a Qnn, when there is
+    one, must be its number. The number closed, else None."""
+    m = _QUOTED.fullmatch(tree._compose(str(prompt or "")).strip())
+    if not m or not session_id:
+        return None
+    text = transcripts.plain(" ".join((m.group("q") or m.group("q2")).split()))
+    said = m.group("n") or m.group("n2")
+    found = [r["num"] for r in conn.execute(
+        "SELECT num FROM brain_items WHERE state='open' AND kind='question' AND session_id=?"
+        " AND text=?", (session_id, text))]
+    if len(found) != 1 or said and int(said) != found[0]:
+        return None
+    return found[0] if close(conn, found[0], "reponse", m.group("en") or m.group("fr")) else None
+
+
 # ---------------------------------------------------------------- called by hook.py
-def on_hook(event, session_id, cwd, transcript, last_message=None, source=None):
+def on_hook(event, session_id, cwd, transcript, last_message=None, source=None, prompt=None):
     """What one hook event does here, before and without the server. Returns the text to
     add to the context, '' for none. Only the floor manager is told anything."""
     if event not in ("SessionStart", "UserPromptSubmit", "Stop"):
@@ -609,9 +636,13 @@ def on_hook(event, session_id, cwd, transcript, last_message=None, source=None):
         if session_id == boss:
             if transcript and os.path.isfile(transcript):
                 scan(conn, session_id, transcript, names)
+            if event == "UserPromptSubmit":
+                close_quoted(conn, prompt, session_id)     # after the scan noted it
             if event == "SessionStart" and source in (None, "startup", "resume", "compact"):
                 return brief(conn)
             return ""
+        if event == "UserPromptSubmit":
+            close_quoted(conn, prompt, session_id)
         if event == "Stop" and not excluded(cwd, cfg):
             text = last_message or transcripts.facts(transcript)["text"]
             said = tree.declared(text)

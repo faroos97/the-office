@@ -10,6 +10,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 import brain  # noqa: E402
+import reply  # noqa: E402
 
 NAMES = {"outils": "exemple/outils", "site": "exemple/site"}
 DAY = 86400
@@ -300,6 +301,108 @@ class Excluded(Base):
             brain.on_hook("Stop", "s9", "C:/x/COURS", None, "ÉTAT : QUESTION : et le 3 ?")
             with brain.connect() as c:
                 self.assertEqual(brain.items(c)["autres"], [])
+
+
+class Quoted(Base):
+    """A yes or a no that quotes the question closes it. Invented data, a database apart."""
+    Q = "quelle couleur veux-tu pour le site ?"
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (("DB_PATH", self.db), ("config", lambda path=None: {})):
+            patch = mock.patch.object(brain, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def put(self, text=Q, session="s1", origin="agent"):
+        with brain.connect() as c:
+            return brain.add(c, "question", text, origin, NOW, session)
+
+    def send(self, prompt, session="s1"):
+        return brain.on_hook("UserPromptSubmit", session, "C:/x/site", None, prompt=prompt)
+
+    def row(self, num):
+        with brain.connect() as c:
+            return dict(c.execute("SELECT * FROM brain_items WHERE num=?", (num,)).fetchone())
+
+    def test_exact_yes_or_no_closes(self):
+        for how, form in (("Yes", 'Yes, to your question: "%s"'),
+                          ("No", 'No, to your question: "%s"'),
+                          ("Yes", 'Yes, to your question Q{n}: "%s".'),
+                          ("Oui", "Oui, à ta question : « %s »"),
+                          ("Non", "Non, à ta question : « %s »."),
+                          ("Oui", "Oui, à ta question Q{n} : « %s »."),
+                          ("Non", "  Non, à ta question\u00a0: «\u00a0%s\u00a0»\n")):
+            num = self.put()
+            prompt = (form % self.Q).replace("{n}", str(num))
+            self.send(prompt)
+            got = self.row(num)
+            self.assertEqual((got["state"], got["closed_by"], got["answer"]),
+                             ("closed", "reponse", how), prompt)
+
+    def test_what_reply_compose_writes_closes(self):
+        for how, numbered in (("oui", True), ("non", False)):
+            num = self.put()
+            self.send(reply.compose(how, self.row(num), "", numbered))
+            self.assertEqual(self.row(num)["state"], "closed")
+
+    def test_spaces_are_read_as_add_reads_them(self):
+        num = self.put("on   part\nce soir ?")
+        self.send('Yes, to your question: "on part   ce soir ?"')
+        self.assertEqual(self.row(num)["state"], "closed")
+
+    def test_floor_manager_question_closes(self):
+        with brain.connect() as c:
+            brain.set_meta(c, "manager", "boss")
+        num = self.put(session="boss", origin="orchestrateur")
+        self.send('Yes, to your question: "%s"' % self.Q, "boss")
+        self.assertEqual(self.row(num)["state"], "closed")
+
+    def test_anything_else_stays_open(self):
+        num = self.put()
+        for prompt in ('Yes, to your question: "quelle couleur veux-tu pour le logo ?"',
+                       'Yes, to your question: "quelle couleur veux-tu pour le site"',
+                       'Yes, to your question: "Quelle couleur veux-tu pour le site ?"',
+                       'Yes, to your question Q999: "%s"' % self.Q,
+                       'Yes, to your question: "%s" but not now' % self.Q,
+                       "Oui, à ta question : « %s ». Précision : plus tard" % self.Q,
+                       'Maybe, to your question: "%s"' % self.Q,
+                       "Ma réponse à ta question : « %s ». Réponse : bleu" % self.Q,
+                       "> Oui, à ta question : « %s »" % self.Q,
+                       self.Q, "oui", "", None):
+            self.send(prompt)
+            self.assertEqual(self.row(num)["state"], "open", prompt)
+
+    def test_another_session_is_left_alone(self):
+        num = self.put()
+        self.send('Yes, to your question: "%s"' % self.Q, "s2")
+        self.assertEqual(self.row(num)["state"], "open")
+
+    def test_two_matches_close_nothing(self):
+        first = self.put()
+        second = self.put(origin="manuel")
+        self.send('Yes, to your question: "%s"' % self.Q)
+        self.assertEqual([self.row(n)["state"] for n in (first, second)], ["open", "open"])
+
+    def test_closed_question_is_not_touched(self):
+        num = self.put()
+        with brain.connect() as c:
+            brain.close(c, num, "clic", "plus tard", NOW)
+        self.send('Yes, to your question: "%s"' % self.Q)
+        got = self.row(num)
+        self.assertEqual((got["closed_by"], got["answer"], got["closed"]),
+                         ("clic", "plus tard", NOW))
+
+    def test_a_database_error_does_not_stop_the_message(self):
+        with open(self.db, "wb") as f:
+            f.write(b"not a database " * 100)
+        data = {"session_id": "s1", "hook_event_name": "UserPromptSubmit",
+                "prompt": 'Yes, to your question: "%s"' % self.Q}
+        env = dict(os.environ, OFFICE_DB=self.db, OFFICE_PORT="1")
+        got = subprocess.run([sys.executable, os.path.join(ROOT, "hook.py")], env=env,
+                             input=json.dumps(data).encode("utf-8"), capture_output=True,
+                             timeout=30)
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (0, b"", b""))
 
 
 if __name__ == "__main__":
