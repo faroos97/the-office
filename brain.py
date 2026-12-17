@@ -606,6 +606,13 @@ _QUOTED = re.compile(r'(?:(?P<en>Yes|No),\s+to\s+your\s+question(?:\s+Q(?P<n>\d+
                      r"«\s*(?P<q2>.+?)\s*»)\s*\.?", re.DOTALL)
 
 
+def _unmarked(text):
+    """A question without the bold, underline and code signs, on single spaces: the prompt
+    bar quotes the ÉTAT line as written, the list keeps it without them."""
+    return " ".join(transcripts.plain(text).replace("**", "").replace("__", "")
+                    .replace("`", "").split())
+
+
 def close_quoted(conn, prompt, session_id):
     """Close the question this message answers by quoting it. Only an open question of the
     same session, with exactly that text, and only when there is one; a Qnn, when there is
@@ -613,11 +620,11 @@ def close_quoted(conn, prompt, session_id):
     m = _QUOTED.fullmatch(tree._compose(str(prompt or "")).strip())
     if not m or not session_id:
         return None
-    text = transcripts.plain(" ".join((m.group("q") or m.group("q2")).split()))
+    text = _unmarked(m.group("q") or m.group("q2"))
     said = m.group("n") or m.group("n2")
     found = [r["num"] for r in conn.execute(
-        "SELECT num FROM brain_items WHERE state='open' AND kind='question' AND session_id=?"
-        " AND text=?", (session_id, text))]
+        "SELECT num, text FROM brain_items WHERE state='open' AND kind='question'"
+        " AND session_id=?", (session_id,)) if _unmarked(r["text"]) == text]
     if len(found) != 1 or said and int(said) != found[0]:
         return None
     return found[0] if close(conn, found[0], "reponse", m.group("en") or m.group("fr")) else None

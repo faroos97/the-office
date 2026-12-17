@@ -351,6 +351,34 @@ class Quoted(Base):
         self.send('Yes, to your question: "on part   ce soir ?"')
         self.assertEqual(self.row(num)["state"], "closed")
 
+    def test_marks_are_ignored_on_both_sides(self):
+        for stored, quoted in (("je lance build.py ce soir ?", "je lance `build.py` ce soir ?"),
+                               ("je lance build.py ce soir ?",
+                                "je  **lance** __build.py__ ce soir ?"),
+                               ("je lance **build.py** ce soir ?", "je lance build.py ce soir ?")):
+            num = self.put(stored)
+            self.send('Yes, to your question: "%s"' % quoted)
+            self.assertEqual(self.row(num)["state"], "closed", quoted)
+
+    def test_nearly_the_same_stays_open_without_the_marks(self):
+        num = self.put("je lance build.py ce soir ?")
+        for quoted in ("je lance `build.py` ce soir", "je lance `build,py` ce soir ?",
+                       "je **relance** build.py ce soir ?", "je lance *build.py* ce soir ?",
+                       "je lance `build .py` ce soir ?"):
+            self.send('Yes, to your question: "%s"' % quoted)
+            self.assertEqual(self.row(num)["state"], "open", quoted)
+
+    def test_the_line_as_the_prompt_bar_sends_it(self):
+        """nexa-prompt-bar (hooks/logic.ts) quotes what follows "ÉTAT : QUESTION :", raw."""
+        raw = "veux-tu que je lance `build.py` sur **la copie** __de test__ ?"
+        for how, sid in (("Yes", "s1"), ("No", "s2")):
+            brain.on_hook("Stop", sid, "C:/x/site", None,
+                          "Voici le plan.\n\nÉTAT : QUESTION : " + raw)
+            with brain.connect() as c:
+                num = brain.items(c)["autres"][0]["num"]
+            self.send('%s, to your question: "%s"' % (how, raw), sid)
+            self.assertEqual((self.row(num)["state"], self.row(num)["answer"]), ("closed", how))
+
     def test_floor_manager_question_closes(self):
         with brain.connect() as c:
             brain.set_meta(c, "manager", "boss")
