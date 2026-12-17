@@ -158,9 +158,30 @@ def prompt_box(lines, x, y):
 _NOT_MAIN = re.compile(r"\s*[❯>]?\s*(?:[(\[] [)\]]|[○◯⚪☐])\s+main(?!\S)")
 
 
+# The main conversation in the list under the prompt, whichever one is shown.
+_MAIN = re.compile(r"\s*[❯>]?\s*(?:[●◉⏺]|[(\[][^)\]][)\]]|[○◯⚪☐])\s+main(?!\S)")
+_AT = re.compile(r"[❯>]\s")
+
+
+def in_list(lines, x, y):
+    """Is the cursor in the list of conversations under the prompt? It stays there after
+    one is chosen, and the prompt cannot be read until it comes back."""
+    if not 0 <= y < len(lines) or not _AT.match(lines[y]):
+        return False
+    rule = y
+    while rule >= 0 and not _RULE.search(lines[rule]):
+        rule -= 1
+    return prompt_box(lines, 0, rule - 1) is not None \
+        and any(_MAIN.match(ln) for ln in lines[rule + 1:])
+
+
 def elsewhere(lines, x, y):
     """Does the window show the conversation of one of the session's own agents? Its prompt
     looks the same, but what is typed there goes to that agent."""
+    if in_list(lines, x, y):
+        while not _RULE.search(lines[y]):
+            y -= 1
+        return any(_NOT_MAIN.match(ln) for ln in lines[y + 1:])
     box = prompt_box(lines, x, y)
     return bool(box) and (box[2] and box[1].startswith("Message@")
                           or any(_NOT_MAIN.match(ln) for ln in lines[y + 1:]))
@@ -180,6 +201,17 @@ def type_into(con, message, still_good, pause=time.sleep):
     "changed" (`still_good` said no), "mixed" (something else was typed at the same moment:
     both texts stay there, not sent) or "stuck" (the text may be in the window, not sent)."""
     want = _bare(message)
+    seen = con.read()
+    if in_list(*seen):
+        pause(0.1)
+        if con.read() != seen:
+            return "busy"                  # the operator is choosing: look again later
+        if elsewhere(*seen):
+            return "elsewhere"
+        if not still_good():
+            return "changed"
+        con.write("\x1b", 27)              # back to the prompt, whose text does not change
+        pause(0.3)
     box = _steady(con, pause)
     seen = _readable(con, pause)
     if not box or not seen:

@@ -110,6 +110,43 @@ class Typing(unittest.TestCase):
             s.foot = [line]
             self.assertEqual(type_into(s), "sent", line)
 
+    def in_list(self, screen, rows, at):
+        """The cursor is on row `at` of the list under the prompt, until Escape."""
+        real, write, open_ = screen.read, screen.write, [True]
+
+        def read():
+            lines, x, y = real()
+            lines = lines[:-1] + ["  ↑/↓ to select"] + rows if open_[0] else lines + rows
+            return (lines, 0, len(lines) - len(rows) + at) if open_[0] else (lines, x, y)
+
+        def key(text, vk=0):
+            if text == "\x1b":
+                screen.keys.append(text)
+                open_[0] = False
+            else:
+                self.assertFalse(open_[0], "typed while the list has the keys")
+                write(text, vk)
+        screen.read, screen.write = read, key
+        return screen
+
+    def test_the_cursor_is_still_in_the_list_of_conversations(self):
+        """Seen for real: after a choice in the list the cursor stays there."""
+        agent = ["  ( ) main", "> ●   general-purpose  Sleep"]
+        for rows, at in ((agent, 1), (["> ( ) main", "  ●   general-purpose  Sleep"], 0)):
+            s = self.in_list(Screen(ghost="Message @general-purpose…", at=0), rows, at)
+            self.assertEqual((type_into(s), s.keys), ("elsewhere", []))
+        for rows, at in ((["> ● main", "  ( ) general-purpose  Sleep"], 0),
+                         (["  ● main", "> ( ) general-purpose  Sleep"], 1),
+                         (["❯ ● main", "  ○ general-purpose  Sleep"], 0)):
+            s = self.in_list(Screen(ghost="lance les tests", at=0), rows, at)
+            self.assertEqual((type_into(s), len(s.sent), s.keys[0]), ("sent", 1, "\x1b"))
+            s = self.in_list(Screen("mon brouillon"), rows, at)
+            self.assertEqual((type_into(s), s.keys, s.text), ("draft", ["\x1b"], "mon brouillon"))
+        s = self.in_list(Screen(), ["> ● main"], 0)
+        self.assertEqual((type_into(s, good=lambda: False), s.keys), ("changed", []))
+        s = self.in_list(Screen(), ["> 1. Yes", "  2. No"], 0)      # any other menu
+        self.assertEqual((type_into(s), s.keys), ("busy", []))
+
     def test_a_draft_is_left_alone(self):
         s = Screen("mon brouillon")
         self.assertEqual((type_into(s), s.keys, s.text), ("draft", [], "mon brouillon"))
