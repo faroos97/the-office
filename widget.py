@@ -1108,12 +1108,23 @@ class _Monitor(ctypes.Structure):
                 ("flags", wintypes.DWORD)]
 
 
-def work_area(corner=None):
-    """The usable part of the screen nearest to a bottom right corner, else of the main one."""
+def _monitor(corner=None):
     at = wintypes.POINT(corner[0] - 1, corner[1] - 1) if corner else wintypes.POINT(0, 0)
     m = _Monitor(ctypes.sizeof(_Monitor))
     _u.GetMonitorInfoW(_u.MonitorFromPoint(at, 2 if corner else 1), ctypes.byref(m))
-    return m.work.left, m.work.top, m.work.right, m.work.bottom
+    return m
+
+
+def work_area(corner=None):
+    """The usable part of the screen nearest to a bottom right corner, else of the main one."""
+    r = _monitor(corner).work
+    return r.left, r.top, r.right, r.bottom
+
+
+def screen_size():
+    """The whole main screen, the same with or without its taskbar."""
+    r = _monitor().all
+    return r.right - r.left, r.bottom - r.top
 
 
 FORMATS = ("fold", "compact", "bar", "wide")
@@ -1169,8 +1180,7 @@ class Pane:
 
     def _where(self):
         """The name of the place: a small remote screen has its own, beside the usual one."""
-        left, top, right, bottom = work_area()
-        return "%s@%dx%d" % ("bar" if self.fmt == "bar" else "free", right - left, bottom - top)
+        return "%s@%dx%d" % (("bar" if self.fmt == "bar" else "free",) + screen_size())
 
     def _corner(self):
         name = self._where()

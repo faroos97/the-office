@@ -638,6 +638,7 @@ class Window(unittest.TestCase):
         for p in (mock.patch.object(widget, "_u", u),
                   mock.patch.object(widget.phone, "Phone"),
                   mock.patch.object(widget, "work_area", lambda corner=None: (0, 0, 1920, 1040)),
+                  mock.patch.object(widget, "screen_size", lambda: (1920, 1080)),
                   mock.patch.object(widget.Pane, "hwnd", 1),
                   mock.patch.object(widget.Pane, "rect", lambda p: tuple(self.at))):
             p.start()
@@ -664,7 +665,7 @@ class Window(unittest.TestCase):
         self.assertEqual(p.corners, {})                  # the button is still down
         self.held = 0
         p.settle()
-        self.assertEqual(p.corners["free@1920x1040"], (644, 660))
+        self.assertEqual(p.corners["free@1920x1080"], (644, 660))
         a, p = self.app()
         p.place(a.places["main"]["fmt"])
         self.assertEqual(self.at, [300, 200, 344, 460])
@@ -720,7 +721,8 @@ class Window(unittest.TestCase):
         self.at[:2] = 100, 100
         p.settle()
         mine, corners = list(self.at), dict(p.corners)
-        with mock.patch.object(widget, "work_area", lambda corner=None: (0, 0, 920, 1950)):
+        with mock.patch.object(widget, "work_area", lambda corner=None: (0, 0, 920, 1950)), \
+                mock.patch.object(widget, "screen_size", lambda: (920, 2000)):
             self.at[:2] = 0, 0
             p.settle()
             self.assertEqual(self.at, [8, 8, 904, 1934])  # all of a narrow screen
@@ -735,10 +737,20 @@ class Window(unittest.TestCase):
         self.at[:2] = 40, 40
         p.settle()
         self.assertEqual(self.at, mine)
-        self.assertEqual(p._corner(), corners["free@1920x1040"])
+        self.assertEqual(p._corner(), corners["free@1920x1080"])
         self.at[:] = 0, 0, 900, 700                      # moved once more, the screen being back
         p.settle()
-        self.assertEqual((self.at, p._corner()), (mine, corners["free@1920x1040"]))
+        self.assertEqual((self.at, p._corner()), (mine, corners["free@1920x1080"]))
+
+    def test_the_taskbar_hides(self):
+        _, p = self.app()
+        p.place("compact")
+        p.held = True
+        self.at[:2] = 300, 200
+        p.settle()
+        with mock.patch.object(widget, "work_area", lambda corner=None: (0, 0, 1920, 1080)):
+            p.settle()
+            self.assertEqual(self.at, [300, 200, 344, 460])
 
     def test_a_screen_a_little_wider_than_the_column(self):
         for width, high in ((1015, 1934), (1016, 846)):
