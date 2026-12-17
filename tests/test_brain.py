@@ -157,14 +157,14 @@ class Questions(Base):
 
     def test_the_context_follows_the_question(self):
         def ask(why, at):
-            with brain.connect() as c:
+            with brain.connect(self.db) as c:
                 n = brain.agent_question(c, "On publie ?", why + "\n\nÉTAT : QUESTION : On publie ?",
                                          "s", "Essai", None, {}, at)
                 return n, c.execute("SELECT detail FROM brain_items WHERE num=?", (n,)).fetchone()[0]
         num, why = ask("La page est prête.", 10)
         self.assertEqual(why, "La page est prête.")
         self.assertEqual(ask("Le menu est corrigé.", 20), (num, "Le menu est corrigé."))
-        with brain.connect() as c:                       # noted before contexts were kept
+        with brain.connect(self.db) as c:                       # noted before contexts were kept
             c.execute("UPDATE brain_items SET detail=NULL")
         self.assertEqual(ask("Le menu est corrigé.", 20), (num, "Le menu est corrigé."))
 
