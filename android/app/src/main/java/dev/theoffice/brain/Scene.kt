@@ -15,6 +15,9 @@ import kotlin.math.sin
 val SMALL_NODES = listOf(26f to 26f, 80f to 26f, 134f to 26f, 134f to 80f, 134f to 134f, 80f to 134f, 26f to 134f, 26f to 80f)
 val SMALL_FRUITS = listOf(27f to 78f, 80f to 27f, 133f to 80f)
 
+/** The words of the ground's buttons when two share the narrow column of a short small widget. */
+private val SHORT = mapOf("La question" to "Lire", "Voir l'équipe" to "Équipe", "Réessayer" to "Relire", "Lecture…" to "…")
+
 data class Zone(val x: Float, val y: Float, val w: Float, val h: Float, val go: String, val says: String)
 
 /** The zones grown to 48 dp on the screen when the drawing is drawn at [s] of its size, inside [w] x [h]
@@ -169,7 +172,8 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
         moveTo(0f, g + 9); cubicTo(70 * x, g - 1, 130 * x, g - 4, 187 * x, g - 4); cubicTo(244 * x, g - 4, 304 * x, g - 1, w, g + 9)
         lineTo(w, h); lineTo(0f, h); close()
     } else path {
-        val d = drop
+        // A short small brain has its switch at the right: the hill goes down to uncover its bottom row.
+        val d = if (short) max(drop, h - 160) else drop
         moveTo(0f, 158 + d); cubicTo(60f, 151 + d, 151f, 172 + d, 153f, 122 + d); cubicTo(155f, 82 + d, 146f, 40 + d, 170f, d)
         lineTo(170f, 0f); lineTo(w, 0f); lineTo(w, h); lineTo(0f, h); close()
     }, ground)
@@ -443,7 +447,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
     }
 
     private fun low(all: List<Pair<String, String>>) =
-        buttons(if (short && !me && all.size < 2) all.map { (go, l) -> go to if (l == "La question") "Lire" else l } + ("moi" to "Moi") else all,
+        buttons(if (short && !me && all.size < 2) all.map { (go, l) -> go to (SHORT[l] ?: l) } + ("moi" to "Moi") else all,
             if (big) 14f else 172f, if (big) h - 59 else h - 56, if (big) w - 28 else w - 180)
 
     /** A small brain too short for its switch under the bottom row: the switch goes to the ground. */

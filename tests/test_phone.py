@@ -233,6 +233,23 @@ class Context(Phone):
         self.assertEqual(self.card()["text"], "J'utilise [masqué] ?")
         self.assertEqual(self.send()[0], 200)            # the seal is the PC's own words
 
+    def test_no_private_address_reaches_the_phone(self):
+        shown = ("https://PC-BOB.TAIL1234.TS.NET:443/v1", "c:\\users\\bob\\x", "C:/USERS/bob/projet",
+                 "~/Documents/x", "%USERPROFILE%\\Documents", "\\\\PC-BOB\\partage", "bob@exemple.com",
+                 "100.64.12.7")
+        with brain.connect() as c:
+            c.execute("UPDATE brain_items SET text=?, detail=? WHERE num=?",
+                      ("On copie dans %s ?" % shown[0], " ".join(shown[1:]), self.q))
+        self.says("agent", "Voilà : %s.\nÉTAT : QUESTION : On copie dans %s ?" % (" ".join(shown), shown[0]))
+        self.s.refresh()
+        for got in (self.cards(), self.card()):
+            told = json.dumps(got, ensure_ascii=False)
+            for x in shown:
+                self.assertNotIn(x, told)
+            for x in ("TS.NET", "USERS", "Documents", "PC-BOB", "partage"):
+                self.assertNotIn(x, told)
+        self.assertIn("[masqué]", self.card()["text"])
+
     def test_the_confirmation_hides_it_too(self):
         text = "paie avec le code : 998877"
         code, got = self.send("texte", text)

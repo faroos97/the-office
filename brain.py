@@ -220,7 +220,7 @@ def only_merges(text, names):
 # ---------------------------------------------------------------- why a question is asked
 CONTEXT_MAX = 600
 # What looks like a secret, or a private address: an e-mail, an IP, a tailnet name, a path
-# under a user's folder. A false alarm only hides a word, or leaves a question without its
+# under a user's folder (in any case, as Windows reads them) or on another PC of the network. A false alarm only hides a word, or leaves a question without its
 # context: the operator reads it on the PC. So when in doubt, it is one.
 _SECRET = re.compile(r"""
     -----BEGIN[ ][A-Z ]*PRIVATE[ ]KEY-----[^-]*(?:-----END[ ][A-Z ]*-----)?
@@ -229,8 +229,11 @@ _SECRET = re.compile(r"""
   | \bre_[A-Za-z0-9_]{10,}
   | [\w.+-]+@[\w-]+(?:\.[\w-]+)+
   | \b(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?::\d+)?\b
-  | \b[\w-]+(?:\.[\w-]+)*\.ts\.net\b(?::\d+)?
-  | (?:\b[A-Za-z]:)?[\\/](?:Users|home)[\\/][^\s"'`«»<>|]+
+  | (?i:\b[\w-]+(?:\.[\w-]+)*\.ts\.net\b)(?::\d+)?
+  | (?i:(?:\b[a-z]:)?[\\/](?:users|home)[\\/])[^\s"'`«»<>|]+
+  | (?<![\w~])~[\\/][^\s"'`«»<>|]*
+  | (?i:%(?:userprofile|homepath|homedrive|home|appdata|localappdata|onedrive)%)[^\s"'`«»<>|]*
+  | (?<![\w:\\/])\\\\[\w.$-]+(?:\\[^\s"'`«»<>|]*)?
   | \b(?:AKIA|ASIA)[A-Z0-9]{12,}\b | \bAIza[\w-]{20,} | \beyJ[\w-]{10,}(?:\.[\w-]+)*
   | (?<=://)[^\s/@:]{1,80}:[^\s/@]{1,200}(?=@)
   | \b[0-9a-fA-F]{32,}\b

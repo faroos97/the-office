@@ -175,7 +175,14 @@ class Questions(Base):
                            ("pc.tail1234.ts.net:8445 ok", "[masqué] ok"),
                            ("voir C:/Users/bob/Documents/x.md", "voir [masqué]"),
                            ("voir C:\\Users\\bob\\notes.txt", "voir [masqué]"),
-                           ("voir /home/bob/.ssh/id", "voir [masqué]")):
+                           ("voir /home/bob/.ssh/id", "voir [masqué]"),
+                           ("https://PC-BOB.TAIL1234.TS.NET:443/v1", "https://[masqué]/v1"),
+                           ("voir c:\\users\\bob\\x", "voir [masqué]"),
+                           ("voir C:/USERS/bob/projet", "voir [masqué]"),
+                           ("voir ~/Documents/x", "voir [masqué]"),
+                           ("voir %USERPROFILE%\\Documents ok", "voir [masqué] ok"),
+                           ("voir %userprofile%/x", "voir [masqué]"),
+                           ("voir \\\\PC-BOB\\partage\\x.txt", "voir [masqué]")):
             self.assertEqual(brain.hide(text), want)
         # an address in an agent's paragraph does not reach the phone as the context
         why = brain.context("Le site est prêt, écris à jean.dupont@exemple.com si besoin.\n\n"
@@ -184,7 +191,8 @@ class Questions(Base):
 
     def test_words_that_only_look_like_keys(self):
         for text in ("lancer le re-déploiement", "le re-référencement du site", "version 2.0 du site",
-                     "Remis le 2026-12-18 14:30"):
+                     "Remis le 2026-12-18 14:30", "environ ~20 minutes", "à 50 % fait",
+                     "voir https://exemple.com/a/b"):
             self.assertEqual(brain.hide(text), text)
         self.assertEqual(brain.hide("clé re_AbCdEf123456789 fin"), "clé [masqué] fin")
 

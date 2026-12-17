@@ -155,7 +155,7 @@ class BrainWidget : AppWidgetProvider() {
                 textSize = 16 * context.resources.configuration.fontScale * m.density
                 typeface = Typeface.create(Typeface.DEFAULT, 700, false)
             }
-            return p.measureText(WRITE) / m.density <= wide
+            return p.measureText(WRITE) / m.density * 1.1f <= wide       // a margin: the pencil's font may differ
         }
 
         private const val WRITE = "✎\u00A0Écrire"
