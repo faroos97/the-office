@@ -24,7 +24,7 @@ class Screen:
         self.sign = sign
         self.text, self.at = text, len(text) if at is None else at
         self.ghost, self.shown, self.sent, self.keys = ghost, shown, [], []
-        self.on_paste = lambda: None
+        self.on_paste, self.foot = lambda: None, []
 
     def read(self):
         if not self.shown:
@@ -32,7 +32,7 @@ class Screen:
         row = self.text or self.ghost
         rows = [row[i:i + WIDTH] for i in range(0, len(row), WIDTH)] or [""]
         lines = ["● answer", RULE] + [(self.sign + "\xa0" if not i else "  ") + r
-                                      for i, r in enumerate(rows)] + [RULE, "  footer"]
+                                      for i, r in enumerate(rows)] + [RULE, "  footer"] + self.foot
         y = min(self.at // WIDTH, len(rows) - 1)
         return lines, 2 + self.at - y * WIDTH, 2 + y
 
@@ -80,6 +80,23 @@ class Typing(unittest.TestCase):
     def test_a_permission_gets_no_key(self):
         s = Screen(shown=False)
         self.assertEqual((type_into(s), s.keys), ("busy", []))
+
+    def test_the_window_shows_an_agent_of_the_session(self):
+        """Seen for real: the answer went to a sub-agent whose conversation was on the screen."""
+        under = ["", "  ( ) main", "  ●   general-purpose   1h 16m"]
+        s = Screen(ghost="Message @general-purpose…", at=0)
+        self.assertEqual((type_into(s), s.keys), ("elsewhere", []))
+        for line in ("  ( ) main", "  ○ main", "❯ ◯ main"):
+            s = Screen("un brouillon")
+            s.foot = [line]
+            self.assertEqual((type_into(s), s.keys), ("elsewhere", []), line)
+        s = Screen()                                     # opened while the text was typed
+        s.on_paste = lambda: s.foot.extend(under)
+        self.assertEqual((type_into(s), s.sent, s.text), ("elsewhere", [], ""))
+        for line in ("  ● main", "  (●) main", "  ○ general-purpose", "  main"):
+            s = Screen()
+            s.foot = [line]
+            self.assertEqual(type_into(s), "sent", line)
 
     def test_a_draft_is_left_alone(self):
         s = Screen("mon brouillon")

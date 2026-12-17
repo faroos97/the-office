@@ -154,15 +154,30 @@ def prompt_box(lines, x, y):
             at == 0 and x <= 2)
 
 
+# The line under the prompt that names the main conversation while another one is shown.
+_NOT_MAIN = re.compile(r"\s*[❯>]?\s*(?:\( \)|[○◯])\s+main\b")
+
+
+def elsewhere(lines, x, y):
+    """Does the window show the conversation of one of the session's own agents? Its prompt
+    looks the same, but what is typed there goes to that agent."""
+    box = prompt_box(lines, x, y)
+    return bool(box) and (box[2] and box[1].startswith("Message@")
+                          or any(_NOT_MAIN.match(ln) for ln in lines[y + 1:]))
+
+
 def type_into(con, message, still_good, pause=time.sleep):
     """Type `message` at the prompt of an open console and press Enter. Returns "sent", or
-    why not: "busy" (no prompt on the screen), "draft" (the operator is writing there),
+    why not: "busy" (no prompt on the screen), "elsewhere" (it shows one of the session's
+    agents), "draft" (the operator is writing there),
     "changed" (`still_good` said no), "mixed" (something else was typed at the same moment:
     both texts stay there, not sent) or "stuck" (the text may be in the window, not sent)."""
     want = _bare(message)
     box = _steady(con, pause)
     if not box:
         return "busy"
+    if elsewhere(*con.read()):
+        return "elsewhere"
     there = box[0] == want and not box[1]  # this very answer, left by an earlier try
     if not box[2] and not there:
         return "draft"
@@ -199,6 +214,8 @@ def type_into(con, message, still_good, pause=time.sleep):
         return "stuck"
     if last[0] != want or last[1]:
         return "mixed"                     # the operator typed just now: leave it all
+    if elsewhere(*con.read()):
+        return undo("elsewhere")
     con.write("\r", 13)
     return "sent" if _left(con, want, pause) else "stuck"
 
