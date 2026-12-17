@@ -202,6 +202,142 @@ class Reading(Phone):
         self.assertEqual((got["at"], got["now"]), (at, at + 900))
 
 
+class Context(Phone):
+    """What the phone shows of a question, and which questions it shows."""
+
+    def ask(self, question, sid="agent"):
+        with brain.connect() as c:
+            return brain.add(c, "question", question, "agent", session_id=sid, agent="Essai")
+
+    def test_the_context_comes_with_the_question_and_changes_its_seal(self):
+        seal = self.card()["seal"]
+        self.says("agent", "La page est prête.\n\nÉTAT : QUESTION : " + self.QUESTION)
+        with brain.connect() as c:
+            brain.agent_question(c, self.QUESTION, "La page est prête.\n\nÉTAT : QUESTION : "
+                                 + self.QUESTION, "agent", "Essai", None, {})
+        self.s.refresh()
+        x = self.cards()["questions"][0]
+        self.assertEqual((x["num"], x["detail"]), (self.q, "La page est prête."))
+        self.assertNotEqual(x["seal"], seal)
+
+    def test_nothing_that_looks_like_a_secret_leaves(self):
+        key = "ghp_" + "a1B2" * 6
+        with brain.connect() as c:
+            c.execute("UPDATE brain_items SET text=?, detail=? WHERE num=?",
+                      ("J'utilise %s ?" % key, "Le mot de passe est Abc123!", self.q))
+        self.says("agent", "Voilà %s.\nÉTAT : QUESTION : J'utilise %s ?" % (key, key))
+        self.s.refresh()
+        for got in (self.cards(), self.card()):
+            self.assertNotIn(key, json.dumps(got))
+            self.assertNotIn("Abc123", json.dumps(got))
+        self.assertEqual(self.card()["text"], "J'utilise [masqué] ?")
+        self.assertEqual(self.send()[0], 200)            # the seal is the PC's own words
+
+    def test_the_confirmation_hides_it_too(self):
+        text = "paie avec le code : 998877"
+        code, got = self.send("texte", text)
+        self.assertEqual(code, 428)
+        self.assertNotIn("998877", got["confirm"])
+        self.assertEqual(self.send("texte", text, confirm=got["confirm"])[0], 200)
+
+    def test_a_question_left_behind_is_not_shown(self):
+        self.says("agent", "Je continue autrement.\nÉTAT : FINI : rangé")
+        self.s.refresh()
+        self.assertEqual(self.cards()["questions"], [])
+        self.assertTrue(self.card()["moved"])            # still read by its number, to say why
+
+    def test_a_question_for_someone_at_the_pc_is_only_counted(self):
+        for q in ("Tu vois le message à l'écran ?", "Je garde le texte ci-dessus ?",
+                  "Tu peux fermer la fenêtre noire ?", "Laquelle des deux versions sur ton écran ?"):
+            self.assertRegex(q, phone.AT_THE_PC)
+        for q in ("On publie la page ce soir ?", "Le PC de test coûte 300 $, on l'achète ?",
+                  "La fenêtre de livraison est de 2 heures, ça va ?", "Quel titre pour la vidéo ?"):
+            self.assertNotRegex(q, phone.AT_THE_PC)
+        with brain.connect() as c:
+            c.execute("UPDATE brain_items SET text='Tu vois le message à l''écran ?' WHERE num=?",
+                      (self.q,))
+        self.says("agent", "Bon.\nÉTAT : QUESTION : Tu vois le message à l'écran ?")
+        self.s.refresh()
+        got = self.cards()
+        self.assertEqual((got["questions"], got["on_pc"]), ([], 1))
+
+    def test_why_it_closed(self):
+        for by in ("orchestrateur", "clic", "retire", "pr", "doublon", "autre"):
+            with brain.connect() as c:
+                brain.reopen(c, self.q)
+                brain.close(c, self.q, by, at=1_900_000_000)
+            self.s.refresh()
+            got = self.card()
+            self.assertEqual((got["state"], got["closed"]), ("closed", 1_900_000_000))
+            self.assertTrue(got["why"].endswith("."), by)
+
+
+class Departments(Phone):
+    def board(self, *agents):
+        self.s.board = {"agents": [dict({"session_id": "s%d" % i, "cwd": os.path.join(self.dir, "x"),
+                                         "text": "un texte privé", "wait_secs": 60}, **a)
+                                   for i, a in enumerate(agents)], "manager": "boss"}
+        self.s.board_at = 9e9
+        self.s.refresh()
+        return self.cards()
+
+    def test_names_and_states_only(self):
+        got = self.board(
+            {"title": "Infolettre de mai", "status": "travaille"},
+            {"title": "Autre chose", "status": "repos", "source": "declared", "note": "en pause"},
+            {"title": "Patron", "status": "decision", "source": "declared", "is_manager": True})
+        self.assertTrue(got["board"])
+        center, atelier, acq = got["departments"]
+        self.assertEqual((center["id"], center["label"]), ("", "État-major et sans équipe"))
+        self.assertEqual([(a["name"], a["state"], a["chief"]) for a in center["agents"]],
+                         [("Orchestrateur", "wait", True), ("Autre chose", "pause", False)])
+        self.assertEqual([(a["name"], a["state"]) for a in atelier["agents"]],
+                         [("Chef à créer", "none")])
+        self.assertEqual([(a["name"], a["state"], a["chief"]) for a in acq["agents"]],
+                         [("Infolettre de mai", "work", False)])
+        self.assertEqual({k for d in got["departments"] for a in d["agents"] for k in a},
+                         {"name", "state", "chief", "since"})
+        for private in ("un texte privé", self.dir, '"s0"', '"boss"'):
+            self.assertNotIn(private, json.dumps(got, ensure_ascii=False))
+
+    def test_the_lead_comes_first_open_or_not(self):
+        got = self.board({"title": "Infolettre de mai", "status": "repos"},
+                         {"title": "Chef infolettre", "status": "decision"})["departments"][2]
+        self.assertEqual([(a["name"], a["state"], a["chief"]) for a in got["agents"]],
+                         [("Chef infolettre", "wait", True), ("Infolettre de mai", "rest", False)])
+        got = self.board({"title": "Infolettre de mai", "status": "repos"})["departments"][2]
+        self.assertEqual([(a["name"], a["state"]) for a in got["agents"]],
+                         [("Chef infolettre", "rest"), ("Infolettre de mai", "rest")])
+
+    def test_a_folder_left_out_stays_out(self):
+        self.s.cfg["exclude_folders"] = ["cours"]
+        got = self.board({"title": "Devoir", "status": "travaille",
+                          "cwd": os.path.join(self.dir, "cours")})
+        self.assertNotIn("Devoir", json.dumps(got))
+
+    def test_the_department_of_a_question(self):
+        with brain.connect() as c:
+            c.execute("UPDATE brain_items SET dept='acquisition' WHERE num=?", (self.q,))
+        self.s.refresh()
+        got = self.cards()
+        self.assertEqual((got["questions"][0]["dept"], got["blocages"][0]["dept"]),
+                         ("acquisition", ""))
+
+    def test_the_board_is_off(self):
+        self.s.board = None
+        self.s.refresh()
+        got = self.cards()
+        self.assertFalse(got["board"])
+        self.assertEqual([d["id"] for d in got["departments"]], ["", "atelier", "acquisition"])
+
+    def test_one_word(self):
+        for did, label, want in (("admin", "Administration", "Admin"), ("site", "Site maison", "Site"),
+                                 ("outils", "Automatisation et outils", "Outils"),
+                                 ("strategie", "Stratégie", "Stratégie"),
+                                 ("rh", "Ressources humaines", "Ressources"), ("x", "", "x")):
+            self.assertEqual(phone.short(did, label), want)
+
+
 class Sending(Phone):
     def test_same_waiting_line_as_the_window(self):
         self.assertEqual(self.send("texte", "demain")[0], 200)
