@@ -93,8 +93,11 @@ def files_stamp(files):
 def files_hash(files):
     h = hashlib.sha256()
     for p in files:
-        with open(p, "rb") as f:
-            h.update(hashlib.sha256(f.read()).digest())
+        try:
+            with open(p, "rb") as f:
+                h.update(hashlib.sha256(f.read()).digest())
+        except FileNotFoundError:                    # an update can remove a module
+            h.update(b"missing")
     return h.digest()
 
 

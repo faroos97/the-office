@@ -451,6 +451,8 @@ class Window(unittest.TestCase):
             f.write("one")
         os.utime(widget.PAGE, (1, 1))
         self.assertFalse(widget.Bridge(p).hello()["old"])
+        os.remove(widget.PAGE)
+        self.assertTrue(widget.Bridge(p).hello()["old"])
 
     def test_the_version_looks_only_at_what_the_widget_runs(self):
         names = {os.path.basename(f) for f in widget.files_used()}
