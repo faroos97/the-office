@@ -39,7 +39,7 @@ class BrainWidget : AppWidgetProvider() {
     /** The size of the drawing, in the mockup's units, for a size in dp. */
     class Fit(width: Float, height: Float) {
         private val wide = min(width / 374, height / 419)
-        val big = wide >= .93f
+        val big = wide >= .85f
         val s = if (big) min(wide, 1.25f) else min(min(width / 374, height / 204), 1.25f)
         val w = width / s
         val h = height / s
@@ -50,14 +50,15 @@ class BrainWidget : AppWidgetProvider() {
         private val sizes = listOf(SizeF(374f, 419f), SizeF(374f, 204f))
         private val lock = Any()
 
-        fun draw(context: Context, reading: Boolean = false) = synchronized(lock) {
+        /** [moved]: a finger opened or closed something, and a list starts again at its top. */
+        fun draw(context: Context, reading: Boolean = false, moved: Boolean = false) = synchronized(lock) {
             val manager = AppWidgetManager.getInstance(context)
             for (id in manager.getAppWidgetIds(ComponentName(context, BrainWidget::class.java))) {
-                manager.updateAppWidget(id, views(context, id, manager.getAppWidgetOptions(id), reading))
+                manager.updateAppWidget(id, views(context, id, manager.getAppWidgetOptions(id), reading, moved))
             }
         }
 
-        fun views(context: Context, id: Int, options: Bundle?, reading: Boolean): RemoteViews {
+        fun views(context: Context, id: Int, options: Bundle?, reading: Boolean, moved: Boolean = false): RemoteViews {
             @Suppress("DEPRECATION")        // the typed call needs Android 13
             val own = options?.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
             // The upright size first: it is the one the phone shows, and it gets the sharpest picture.
@@ -71,7 +72,7 @@ class BrainWidget : AppWidgetProvider() {
                 val share = if (size == all.first()) left * .7f else left / (all.size - all.indexOf(size))
                 val sharp = m.density * min(1f, sqrt(share / wanted))
                 left -= wanted * (sharp / m.density) * (sharp / m.density)
-                view(context, id, facts, size, sharp)
+                view(context, id, facts, size, sharp, moved)
             })
         }
 
@@ -84,7 +85,7 @@ class BrainWidget : AppWidgetProvider() {
         }
 
         /** Draws one size: [sharp] is the picture's pixels per dp. */
-        fun view(context: Context, id: Int, f: Facts, size: SizeF, sharp: Float, out: ((Boolean, Bitmap, Shown) -> Unit)? = null): RemoteViews {
+        fun view(context: Context, id: Int, f: Facts, size: SizeF, sharp: Float, moved: Boolean = false, out: ((Boolean, Bitmap, Shown) -> Unit)? = null): RemoteViews {
             val fit = Fit(size.width, size.height)
             val fs = context.resources.configuration.fontScale.coerceIn(.85f, 1.3f) / min(1f, fit.s)
             val v = RemoteViews(context.packageName, R.layout.widget)
@@ -109,21 +110,22 @@ class BrainWidget : AppWidgetProvider() {
                 one.setOnClickPendingIntent(R.id.zone, tap(context, id, z.go))
                 v.addView(R.id.zones, one)
             }
-            v.removeAllViews(R.id.rows)
             val box = s.box
             if (box != null) {
-                // A new list for each thing opened, so that it does not keep the last one's scroll.
-                val list = RemoteViews(context.packageName, R.layout.list)
-                list.setViewLayoutMargin(R.id.list, RemoteViews.MARGIN_LEFT, box[0] * fit.s, TypedValue.COMPLEX_UNIT_DIP)
-                list.setViewLayoutMargin(R.id.list, RemoteViews.MARGIN_TOP, box[1] * fit.s, TypedValue.COMPLEX_UNIT_DIP)
-                list.setViewLayoutWidth(R.id.list, box[2] * fit.s, TypedValue.COMPLEX_UNIT_DIP)
-                list.setViewLayoutHeight(R.id.list, box[3] * fit.s, TypedValue.COMPLEX_UNIT_DIP)
+                v.setViewVisibility(R.id.list, View.VISIBLE)
+                v.setViewLayoutMargin(R.id.list, RemoteViews.MARGIN_LEFT, box[0] * fit.s, TypedValue.COMPLEX_UNIT_DIP)
+                v.setViewLayoutMargin(R.id.list, RemoteViews.MARGIN_TOP, box[1] * fit.s, TypedValue.COMPLEX_UNIT_DIP)
+                v.setViewLayoutWidth(R.id.list, box[2] * fit.s, TypedValue.COMPLEX_UNIT_DIP)
+                v.setViewLayoutHeight(R.id.list, box[3] * fit.s, TypedValue.COMPLEX_UNIT_DIP)
                 val items = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(5).setHasStableIds(true)
                 s.rows.forEachIndexed { i, r -> items.addItem(i.toLong(), row(context, r, s.hot)) }
-                list.setRemoteAdapter(R.id.list, items.build())
+                v.setRemoteAdapter(R.id.list, items.build())
                 val answers = s.rows.any { r -> r.buttons.any { it.first.startsWith("say:") } }
-                list.setPendingIntentTemplate(R.id.list, if (answers) answering(context, id) else taps(context, id))
-                v.addStableView(R.id.rows, list, (f.look.view + f.look.open.joinToString()).hashCode())
+                v.setPendingIntentTemplate(R.id.list, if (answers) answering(context, id) else taps(context, id))
+                // Something else opened: from its top, not where the last one was left.
+                if (moved) v.setScrollPosition(R.id.list, 0)
+            } else {
+                v.setViewVisibility(R.id.list, View.GONE)
             }
             return v
         }
@@ -167,7 +169,6 @@ class BrainWidget : AppWidgetProvider() {
                     setTextViewTextSize(R.id.text, TypedValue.COMPLEX_UNIT_SP, r.size)
                     setColor(R.id.text, "setTextColor", on)
                     setViewPadding(R.id.text, 0, (r.top * context.resources.displayMetrics.density).toInt(), 0, 0)
-                    if (r.kind == "title") setBoolean(R.id.text, "setAccessibilityHeading", true)
                 }
             }
         }
@@ -212,7 +213,7 @@ class Tap : BroadcastReceiver() {
             try {
                 if (go == "next" || go == "moi" || go == "ent") brain.letGo()
                 brain.look(id, brain.look(id).go(go))
-                BrainWidget.draw(context, reading = go == "read")
+                BrainWidget.draw(context, reading = go == "read", moved = true)
                 val old = System.currentTimeMillis() / 1000 - (brain.board()?.time ?: 0)
                 if (brain.paired && (go == "read" || go.startsWith("q:") || old > 60)) brain.refresh()
             } finally {

@@ -21,10 +21,15 @@
         android:importantForAccessibility="no"
         android:scaleType="fitXY"
         android:visibility="visible" />
-    <FrameLayout
-        android:id="@+id/rows"
+    <!-- What is open scrolls here. A list must be in the widget's own layout, not added to it. -->
+    <ListView
+        android:id="@+id/list"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent"
+        android:divider="@null"
+        android:listSelector="@android:color/transparent"
+        android:scrollbars="none"
+        android:visibility="gone" />
     <FrameLayout
         android:id="@+id/zones"
         android:layout_width="match_parent"
