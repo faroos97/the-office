@@ -51,6 +51,12 @@ class ModelTest {
         assertEquals(7, l.go("sel:7").q)
         assertEquals(Look("moi", emptyList(), 0), Look("ent", listOf("x"), 7).go("next"))
         assertEquals("site", l.go("ent").go("dsel:site").d)
+        // a question read from the brain's chosen department goes back to that department
+        val q = l.go("ent").go("dsel:mkt").go("q:4")
+        assertEquals(listOf("dep:mkt", "q:4"), q.open)
+        assertEquals(listOf("dep:mkt"), q.go("back").open)
+        assertEquals(listOf("q:4"), l.go("ent").go("q:4").open)         // nothing chosen: back to the brain
+        assertEquals(listOf("q:4"), l.go("dsel:mkt").go("q:4").open)    // the tree has no departments
         assertEquals(listOf("dep:site"), l.go("dep:site").open)
         assertEquals("site", l.go("dep:site").d)
         val far = Look("ent", listOf("prs", "pr:a/b:1"), 3, "site")
