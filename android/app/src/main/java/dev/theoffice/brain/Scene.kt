@@ -371,7 +371,9 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
         pen.box(x, y, wide, 48f, on, first)
         val c = if (first) ground else on
         val s = if (name == "Écrire") 18 * pen.fs else 0f
-        if (s > 0) {
+        if (s > 0 && pen.wide(name, 16f, 700) + s + 7 > wide - 12) {     // too narrow for the word: the pencil alone
+            pen.icon(R.drawable.ic_write, x + (wide - s) / 2, y + 24 - s / 2, s, c)
+        } else if (s > 0) {
             val all = pen.wide(name, 16f, 700) + s + 7
             pen.icon(R.drawable.ic_write, x + (wide - all) / 2, y + 24 - s / 2, s, c)
             pen.word(name, x + (wide - all) / 2 + s + 7, y + 24, 16f, c, from = Align.LEFT)
@@ -432,7 +434,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
         val mc = minOf(nc, more, ((free - pen.tall(qs, mq)) / pen.tall(14f)).toInt())
         val name = f.name(c.dept).short + if (c.question) "" else ", bloqué"
         block("q:${c.num}", name, Say(c.text, qs, mq), Say(why, 14f, mc),
-            if (!whole) listOf("q:${c.num}" to "Lire et répondre") else ways(c).let { if (big) it else it.take(2) },
+            if (!whole) listOf("q:${c.num}" to "Lire et répondre") else ways(c),
             "Lire en entier : ${c.text}")
     }
 
@@ -447,7 +449,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
             Say(if (big) "On ne peut pas y répondre d'ici." else "${Words.count(pc, "question")} sur le PC", 15f, 2),
             if (big) listOf("ech" to Words.count(f.dues.size, "échéance"), prs) else listOf("att" to "Voir"), "$pc à voir sur le PC")
         if (due == null) return block("att", "Moi", Say("Rien ne t'attend", if (big) 20f else 18f, 1), Say("Aucune échéance notée.", 15f, 2),
-            if (big) listOf("ent" to "Voir l'entreprise", prs) else listOf(prs), "Rien ne t'attend")
+            listOfNotNull(("ent" to "Voir l'entreprise").takeIf { big || f.pulls.isEmpty() }, prs.takeIf { f.pulls.isNotEmpty() }), "Rien ne t'attend")
         block("ech", if (big) "Prochaine échéance" else "Moi", if (big) Say(due.text, 20f, 2) else Say("Rien ne t'attend", 18f, 1),
             Say(if (big) Words.day(due.due) else "Échéance : ${Words.day(due.due).replaceFirstChar { it.lowercase() }}", 15f, 2),
             listOf("ech" to Words.count(f.dues.size, "échéance")) + if (big) listOf(prs) else emptyList(), "Ouvrir les échéances")
