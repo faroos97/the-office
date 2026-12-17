@@ -373,7 +373,7 @@ function grip(){var n=I().questions.length+D.asks.length,A=alarm(),b=I().blocage
  if(fmt==="compact"||nar()&&innerWidth/zoom()<560)return '<div class="grip two'+R+'"><div class="gr'+R+'">'+sp+txt+vmark()+'</span>'+P+Q+'</div><div class="gr'+R+'">'+S+sp+'</span>'+F+'</div></div>';
  return '<div class="grip'+(fmt==="fold"?" one":"")+(fmt==="fold"&&old?" tight":"")+R+'">'+S+sp+txt+(fmt==="wide"||fmt==="fold"&&old?vmark():"")+'</span>'+F+P+Q+'</div>';}
 /* Écran étroit (un téléphone en bureau à distance) : une seule colonne, agrandie. */
-var slim=false,trail=[],homeY={},last="";
+var slim=false,kept={},trail=[],homeY={},last="";
 function nar(){return fmt==="wide"&&innerWidth<1000;}
 function zoom(){return nar()?Math.max(1,Math.min(1.8,innerWidth/500)):1;}
 function notes(){var h=warns();return h?'<p class="note">'+esc(h)+'</p>':"";}
@@ -502,7 +502,7 @@ function pick(){var s=sel[view];
  else if(!s||!detail(s)){var L=depts();sel.ent="d:"+(L.filter(function(d){return d.wait.length+d.asks.length;})[0]||L[0]||one(UN)).id;}}
 function draw(top){
  if(!D){$("#w").innerHTML='<div class="grip pywebview-drag-region"><span class="sp pywebview-drag-region">Second brain</span></div><p class="empty" style="padding:14px">Lecture des données…</p>';return;}
- if(nar()!==slim){slim=!slim;if(slim)sel={moi:"",ent:""};trail=[];}
+ if(nar()!==slim){slim=!slim;if(slim){kept=sel;sel={moi:"",ent:""};}else sel={moi:sel.moi||kept.moi,ent:sel.ent||kept.ent};trail=[];}
  document.documentElement.style.zoom=zoom();
  pick();
  var N=nar(),P=N&&sel[view],w=$("#w"),a=$(".scroll,.home"),b=$(".side,.page"),st=[a?a.scrollTop:0,a?a.scrollLeft:0,b&&!top?b.scrollTop:0];

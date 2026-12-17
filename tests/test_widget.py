@@ -663,7 +663,7 @@ class Window(unittest.TestCase):
         self.assertEqual(p.corners, {})                  # the button is still down
         self.held = 0
         p.settle()
-        self.assertEqual(p.corners["free"], (644, 660))
+        self.assertEqual(p.corners["free@1920x1040"], (644, 660))
         a, p = self.app()
         p.place(a.places["main"]["fmt"])
         self.assertEqual(self.at, [300, 200, 344, 460])
@@ -723,9 +723,27 @@ class Window(unittest.TestCase):
             self.assertEqual(self.at, [8, 8, 904, 1934])  # all of a narrow screen
             p.settle()
             self.assertEqual(p.corners, corners)
+            p.place("compact")
+            self.at[:2] = 100, 300                       # a real drag, on the small screen
+            p.settle()
+            self.assertEqual(self.at[:2], [100, 300])
+            p.place("wide")
         self.at[:2] = 40, 40
         p.settle()
-        self.assertEqual((self.at, p.corners), (mine, corners))
+        self.assertEqual(self.at, mine)
+        self.assertEqual(p._corner(), corners["free@1920x1040"])
+
+    def test_a_monitor_with_another_scale(self):
+        _, p = self.app()
+        p.place("compact")
+        # at 150 % on the left monitor, known only once the window is there
+        widget._u.GetDpiForWindow.side_effect = lambda h: 144 if self.at[0] < 500 else 96
+        self.at[:2] = 300, 200
+        p.settle()
+        self.assertEqual(self.at[2:], [516, 690])
+        widget._u.GetDpiForWindow.side_effect = lambda h: 96
+        p.settle()
+        self.assertEqual(self.at[2:], [344, 460])
 
     def test_left_half_outside_it_comes_back(self):
         _, p = self.app()

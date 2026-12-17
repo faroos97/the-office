@@ -24,14 +24,14 @@ class Screen:
         self.sign = sign
         self.text, self.at = text, len(text) if at is None else at
         self.ghost, self.shown, self.sent, self.keys = ghost, shown, [], []
-        self.on_paste, self.foot = lambda: None, []
+        self.on_paste, self.foot, self.name = lambda: None, [], ""
 
     def read(self):
         if not self.shown:
             return ["Do you want to proceed?", " ❯ 1. Yes", "   2. No", "esc to cancel"], 1, 1
         row = self.text or self.ghost
         rows = [row[i:i + WIDTH] for i in range(0, len(row), WIDTH)] or [""]
-        lines = ["● answer", RULE] + [(self.sign + "\xa0" if not i else "  ") + r
+        lines = ["● answer", RULE + self.name] + [(self.sign + "\xa0" if not i else "  ") + r
                                       for i, r in enumerate(rows)] + [RULE, "  footer"] + self.foot
         y = min(self.at // WIDTH, len(rows) - 1)
         return lines, 2 + self.at - y * WIDTH, 2 + y
@@ -92,6 +92,10 @@ class Typing(unittest.TestCase):
             self.assertEqual((type_into(s), s.keys), ("elsewhere", []), line)
         s = Screen()                                     # opened while the text was typed
         s.on_paste = lambda: s.foot.extend(under)
+        self.assertEqual((type_into(s), s.sent, s.text), ("elsewhere", [], ""))
+        s = Screen()                                     # the same, with no list of agents
+        s.name = " the session ─"
+        s.on_paste = lambda: setattr(s, "name", " an agent ─")
         self.assertEqual((type_into(s), s.sent, s.text), ("elsewhere", [], ""))
         for line in ("  ● main", "  (●) main", "  ○ general-purpose", "  main"):
             s = Screen()

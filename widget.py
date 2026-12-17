@@ -1141,7 +1141,7 @@ class Pane:
 
     def __init__(self, app, key, view):
         self.app, self.key, self.view, self.fmt = app, key, view, "compact"
-        self.window, self.placed, self.screen = None, None, None
+        self.window, self.placed, self.screen, self.dpi = None, None, None, 0
         self.corners = {}                # the side bar has its own place
 
     @property
@@ -1161,16 +1161,22 @@ class Pane:
         if now[:2] == self.placed[:2]:
             return False
         self.placed = now
-        self.corners["bar" if self.fmt == "bar" else "free"] = now[0] + now[2], now[1] + now[3]
+        self.corners[self._where()] = now[0] + now[2], now[1] + now[3]
         return True
 
+    def _where(self):
+        """The name of the place: a small remote screen has its own, beside the usual one."""
+        left, top, right, bottom = work_area()
+        return "%s@%dx%d" % ("bar" if self.fmt == "bar" else "free", right - left, bottom - top)
+
     def _corner(self):
-        return self.corners.get("bar" if self.fmt == "bar" else "free")
+        name = self._where()
+        return self.corners.get(name) or self.corners.get(name.partition("@")[0])
 
     def _other_screen(self):
         """Has the screen itself changed, as when a remote desktop opens? Windows then moves
         the window: that is not a drag, and the operator's own place is kept for later."""
-        return bool(self.screen) and work_area(self._corner()) != self.screen
+        return bool(self.screen) and (work_area(self._corner()), work_area()) != self.screen
 
     def settle(self):
         """After a drag: keep the place, and bring back what hangs out of the screen."""
@@ -1181,16 +1187,21 @@ class Pane:
         elif self._dragged():
             self.place(self.fmt)
             log("moved to %d, %d" % self.placed[:2])
+        elif self.placed and not _u.IsIconic(self.hwnd) and _u.GetDpiForWindow(self.hwnd) != self.dpi:
+            self.place(self.fmt)
 
     def place(self, fmt):
         self._dragged()
         self.fmt = fmt
         corner = self._corner()
-        self.screen = work_area(corner)
-        scale = _u.GetDpiForWindow(self.hwnd) / 96 or 1
-        x, y, w, h = geometry(fmt, self.view, corner, self.screen, scale)
+        self.screen = work_area(corner), work_area()
         front = wintypes.HWND(-1 if self.app.pinned(fmt) else -2)
-        _u.SetWindowPos(self.hwnd, front, x, y, w, h, 0x50)      # shown, focus left alone
+        for _ in range(2):               # the other monitor may have another scale
+            self.dpi = _u.GetDpiForWindow(self.hwnd)
+            x, y, w, h = geometry(fmt, self.view, corner, self.screen[0], self.dpi / 96 or 1)
+            _u.SetWindowPos(self.hwnd, front, x, y, w, h, 0x50)  # shown, focus left alone
+            if _u.GetDpiForWindow(self.hwnd) == self.dpi:
+                break
         self.placed = self.rect()
         self.app.save_places()
 

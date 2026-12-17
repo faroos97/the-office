@@ -166,6 +166,13 @@ def elsewhere(lines, x, y):
                           or any(_NOT_MAIN.match(ln) for ln in lines[y + 1:]))
 
 
+def _name(lines, x, y):
+    """What is written in the rule above the prompt: the conversation that is shown."""
+    while y >= 0 and not _RULE.search(lines[y]):
+        y -= 1
+    return lines[y].strip("─ ") if y >= 0 else ""
+
+
 def type_into(con, message, still_good, pause=time.sleep):
     """Type `message` at the prompt of an open console and press Enter. Returns "sent", or
     why not: "busy" (no prompt on the screen), "elsewhere" (it shows one of the session's
@@ -178,6 +185,7 @@ def type_into(con, message, still_good, pause=time.sleep):
         return "busy"
     if elsewhere(*con.read()):
         return "elsewhere"
+    name = _name(*con.read())
     there = box[0] == want and not box[1]  # this very answer, left by an earlier try
     if not box[2] and not there:
         return "draft"
@@ -214,7 +222,7 @@ def type_into(con, message, still_good, pause=time.sleep):
         return "stuck"
     if last[0] != want or last[1]:
         return "mixed"                     # the operator typed just now: leave it all
-    if elsewhere(*con.read()):
+    if elsewhere(*con.read()) or _name(*con.read()) != name:
         return undo("elsewhere")
     con.write("\r", 13)
     return "sent" if _left(con, want, pause) else "stuck"
