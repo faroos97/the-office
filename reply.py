@@ -155,7 +155,7 @@ def prompt_box(lines, x, y):
 
 
 # The line under the prompt that names the main conversation while another one is shown.
-_NOT_MAIN = re.compile(r"\s*[❯>]?\s*(?:\( \)|[○◯])\s+main\b")
+_NOT_MAIN = re.compile(r"\s*[❯>]?\s*(?:[(\[] [)\]]|[○◯⚪☐])\s+main(?!\S)")
 
 
 def elsewhere(lines, x, y):
@@ -181,11 +181,12 @@ def type_into(con, message, still_good, pause=time.sleep):
     both texts stay there, not sent) or "stuck" (the text may be in the window, not sent)."""
     want = _bare(message)
     box = _steady(con, pause)
-    if not box:
+    seen = _readable(con, pause)
+    if not box or not seen:
         return "busy"
-    if elsewhere(*con.read()):
+    if elsewhere(*seen):
         return "elsewhere"
-    name = _name(*con.read())
+    name = _name(*seen)
     there = box[0] == want and not box[1]  # this very answer, left by an earlier try
     if not box[2] and not there:
         return "draft"
@@ -217,12 +218,14 @@ def type_into(con, message, still_good, pause=time.sleep):
         return undo("draft")
     if not still_good():
         return undo("changed")
-    last = _steady(con, pause)
-    if not last:
+    _steady(con, pause)
+    seen = _readable(con, pause)           # one reading for every check, just before Enter
+    if not seen:
         return "stuck"
+    last = prompt_box(*seen)
     if last[0] != want or last[1]:
         return "mixed"                     # the operator typed just now: leave it all
-    if elsewhere(*con.read()) or _name(*con.read()) != name:
+    if elsewhere(*seen) or _name(*seen) != name:
         return undo("elsewhere")
     con.write("\r", 13)
     return "sent" if _left(con, want, pause) else "stuck"
@@ -239,6 +242,16 @@ def _steady(con, pause):
             break
         old = got
     return got
+
+
+def _readable(con, pause):
+    """The whole screen, once its prompt can be read; None when it never can."""
+    for _ in range(20):
+        seen = con.read()
+        if prompt_box(*seen):
+            return seen
+        pause(0.05)
+    return None
 
 
 def _left(con, want, pause):

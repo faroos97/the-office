@@ -97,7 +97,15 @@ class Typing(unittest.TestCase):
         s.name = " the session ─"
         s.on_paste = lambda: setattr(s, "name", " an agent ─")
         self.assertEqual((type_into(s), s.sent, s.text), ("elsewhere", [], ""))
-        for line in ("  ● main", "  (●) main", "  ○ general-purpose", "  main"):
+        s = Screen()                                     # and the last look before Enter fails
+        real, n = s.read, []
+
+        def read():
+            n.append(1)
+            return (["", ""], 0, 0) if s.foot and len(n) % 2 else real()
+        s.read, s.on_paste = read, lambda: s.foot.extend(under)
+        self.assertEqual((type_into(s)[:5], s.sent), ("elsew", []))
+        for line in ("  ○ main-worker   3m", "  ● main", "  (●) main", "  ○ general-purpose", "  main"):
             s = Screen()
             s.foot = [line]
             self.assertEqual(type_into(s), "sent", line)

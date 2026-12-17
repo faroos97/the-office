@@ -657,6 +657,7 @@ class Window(unittest.TestCase):
     def test_a_drag_is_kept_after_a_restart(self):
         a, p = self.app()
         p.place("compact")
+        p.held = True
         self.at[:2] = 300, 200
         self.held = -32768
         p.settle()
@@ -705,6 +706,7 @@ class Window(unittest.TestCase):
         _, p = self.app()
         p.place("compact")
         p.settle()
+        p.held = True
         self.at[:2] = 300, 200
         p.settle()
         with open(widget.LOG, encoding="utf-8") as f:
@@ -714,6 +716,7 @@ class Window(unittest.TestCase):
         """Windows moves the window itself then: no drag, and the place comes back after."""
         _, p = self.app()
         p.place("wide")
+        p.held = True
         self.at[:2] = 100, 100
         p.settle()
         mine, corners = list(self.at), dict(p.corners)
@@ -724,6 +727,7 @@ class Window(unittest.TestCase):
             p.settle()
             self.assertEqual(p.corners, corners)
             p.place("compact")
+            p.held = True
             self.at[:2] = 100, 300                       # a real drag, on the small screen
             p.settle()
             self.assertEqual(self.at[:2], [100, 300])
@@ -732,12 +736,21 @@ class Window(unittest.TestCase):
         p.settle()
         self.assertEqual(self.at, mine)
         self.assertEqual(p._corner(), corners["free@1920x1040"])
+        self.at[:] = 0, 0, 900, 700                      # moved once more, the screen being back
+        p.settle()
+        self.assertEqual((self.at, p._corner()), (mine, corners["free@1920x1040"]))
+
+    def test_a_screen_a_little_wider_than_the_column(self):
+        for width, high in ((1015, 1934), (1016, 846)):
+            got = widget.geometry("wide", "ent", None, (0, 0, width, 1950))
+            self.assertEqual((got[2] < widget.NARROW, got[3]), (high == 1934, high))
 
     def test_a_monitor_with_another_scale(self):
         _, p = self.app()
         p.place("compact")
         # at 150 % on the left monitor, known only once the window is there
         widget._u.GetDpiForWindow.side_effect = lambda h: 144 if self.at[0] < 500 else 96
+        p.held = True
         self.at[:2] = 300, 200
         p.settle()
         self.assertEqual(self.at[2:], [516, 690])
@@ -748,6 +761,7 @@ class Window(unittest.TestCase):
     def test_left_half_outside_it_comes_back(self):
         _, p = self.app()
         p.place("compact")
+        p.held = True
         self.at[:2] = 1800, 1000
         p.settle()
         self.assertEqual(self.at, [1568, 572, 344, 460])
@@ -757,6 +771,7 @@ class Window(unittest.TestCase):
         p.place("compact")
         free = list(self.at)
         p.place("bar")
+        p.held = True
         self.at[:2] = 100, 60
         p.settle()
         self.assertEqual(self.at, [100, 0, 430, 1040])

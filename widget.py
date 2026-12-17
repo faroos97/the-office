@@ -1129,7 +1129,7 @@ def geometry(fmt, view, corner, area, scale=1.0):
     w, h = (int(v * scale) for v in SIZES[view if fmt == "wide" else fmt])
     if fmt == "bar":                     # the whole height: only its side can change
         return max(left, min(corner[0] if corner else right, right) - w), top, w, bottom - top
-    if fmt == "wide" and right - left < NARROW * scale:
+    if fmt == "wide" and right - left - 16 < NARROW * scale:
         h = bottom - top                 # one column: all the height helps
     w, h = min(w, right - left - 16), min(h, bottom - top - 16)
     x, y = (corner[0] - w, corner[1] - h) if corner else (right - 20 - w, bottom - 16 - h)
@@ -1143,6 +1143,7 @@ class Pane:
         self.app, self.key, self.view, self.fmt = app, key, view, "compact"
         self.window, self.placed, self.screen, self.dpi = None, None, None, 0
         self.corners = {}                # the side bar has its own place
+        self.held = False                # the operator has taken the top bar
 
     @property
     def hwnd(self):
@@ -1154,8 +1155,10 @@ class Pane:
         return r.left, r.top, r.right - r.left, r.bottom - r.top
 
     def _dragged(self):
-        """Note where the operator left the window. True when it has moved."""
-        if not self.placed or _u.IsIconic(self.hwnd) or self._other_screen():
+        """Note where the operator left the window. True when it has moved. Only the top bar
+        moves it: Windows also does, when a screen comes or goes, and that is no choice."""
+        held, self.held = self.held, False
+        if not held or not self.placed or _u.IsIconic(self.hwnd) or self._other_screen():
             return False
         now = self.rect()
         if now[:2] == self.placed[:2]:
@@ -1182,13 +1185,14 @@ class Pane:
         """After a drag: keep the place, and bring back what hangs out of the screen."""
         if _u.GetAsyncKeyState(1) < 0 or _u.GetAsyncKeyState(2) < 0:
             return                       # still in the operator's hand
-        if self.placed and not _u.IsIconic(self.hwnd) and self._other_screen():
-            self.place(self.fmt)
-        elif self._dragged():
+        if not self.placed or _u.IsIconic(self.hwnd):
+            return
+        if self._dragged():
             self.place(self.fmt)
             log("moved to %d, %d" % self.placed[:2])
-        elif self.placed and not _u.IsIconic(self.hwnd) and _u.GetDpiForWindow(self.hwnd) != self.dpi:
-            self.place(self.fmt)
+        elif self._other_screen() or self.rect() != self.placed \
+                or _u.GetDpiForWindow(self.hwnd) != self.dpi:
+            self.place(self.fmt)         # moved by Windows: back to the operator's place
 
     def place(self, fmt):
         self._dragged()
@@ -1240,7 +1244,11 @@ class Bridge:
             self._pane.place(fmt)
         return self.hello()
 
+    def grab(self):
+        self._pane.held = True
+
     def moved(self):
+        self._pane.held = True
         self._pane.settle()
 
     def pin(self, on):
