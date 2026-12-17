@@ -363,7 +363,9 @@ Optional, to open it when you sign in to Windows: `powershell -ExecutionPolicy B
 
 ## The second brain on an Android phone
 
-A real home screen widget: how many questions wait, the three first ones, deadlines and open pull requests, and the time of the last reading. Tap a card to read the whole question and answer it. The app in `android/` is separate, has no library, and talks only to your own PC over your own [Tailscale](https://tailscale.com) network.
+A real home screen widget with two faces. **Moi** is a tree: each question waiting on you is a fruit, deadlines and open pull requests are branches. **Entreprise** is a brain: each department is a node, with its chief and its agents. The blue ground at the bottom shows the chosen question and why it was asked, the oldest one first; touch another fruit or node to change it. Everything opens inside the widget, in place of the drawing; only the fingerprint and writing panels sit over the home screen. The app in `android/` is separate, has no library, and talks only to your own PC over your own [Tailscale](https://tailscale.com) network.
+
+Oui and Non show only when the whole question and its context fit on the widget; otherwise there is one **Lire et répondre** button, and the buttons come at the end of the text. A question that waits for words has only **Écrire**. The context is the end of the agent's message, before its last line, cleaned like the question; without one the widget says "Aucune explication jointe." Works in the 4 x 2 and 4 x 4 sizes, light and dark, up to font scale 1.3.
 
 On the PC:
 
@@ -378,4 +380,5 @@ Build the app with JDK 17 and the Android SDK (platform 36). For your own signed
 - **Keys.** Pairing gives two tokens, kept encrypted by the Android Keystore. The one that reads works while the phone is locked, so the widget can refresh. The one that answers needs your fingerprint, face or PIN each time. The PC keeps only their hashes. One phone at a time; **Retirer ce téléphone** takes effect at once and takes back its answers that have not left yet. No Claude or GitHub login is on the phone.
 - **Lock screen.** The widget asks never to be shown there. The cards are left out of backups, and out of the preview in the list of recent apps from Android 13.
 - **Refresh.** Android lets an app work in the background at most every 15 minutes, and often later when the phone sleeps. The button on the widget and opening the app read at once. On a Samsung, add the app to Settings, Device care, Battery, Background usage limits, Never sleeping apps, or the refresh may stop after a few days without opening it. There is no notification in this version.
+- **After "Forcer l'arrêt".** Android greys the widget out and keeps the app asleep until something wakes it; that grey square comes from the system and cannot be avoided. The first touch wakes the app and draws the widget again within a second; the next touch acts.
 - **The limit.** As for the desktop widget, a program running under your Windows account is not kept out: it could rewrite `phone.json` or take the local port before the widget does.
