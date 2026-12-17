@@ -504,7 +504,7 @@ function pick(){var s=sel[view];
  else if(!s||!detail(s)){var L=depts();sel.ent="d:"+(L.filter(function(d){return d.wait.length+d.asks.length;})[0]||L[0]||one(UN)).id;auto.ent=sel.ent;}}
 /* Retour : chaque clic garde la fiche d'avant, dans tous les formats où une fiche s'affiche à côté. */
 function goTo(to){var p=$(".page,.side");if(to!==sel[view]&&(nar()||sel[view])&&fmt!=="bar"){trail.push([sel[view],p?p.scrollTop:0]);if(trail.length>50)trail.shift();}sel[view]=to;auto[view]=null;}
-function back(){var t=trail.pop()||["",0],p;sel[view]=t[0];if(!t[0])auto[view]=null;draw(true);p=$(".page,.side");if(p)p.scrollTop=t[1];}
+function back(){var t=trail.pop()||["",0],p;while(t[0]===sel[view]&&trail.length)t=trail.pop();sel[view]=t[0];if(!t[0])auto[view]=null;draw(true);p=$(".page,.side");if(p)p.scrollTop=t[1];}
 function draw(top){
  if(!D){$("#w").innerHTML='<div class="grip pywebview-drag-region"><span class="sp pywebview-drag-region">Second brain</span></div><p class="empty" style="padding:14px">Lecture des données…</p>';return;}
  if(nar()!==slim){slim=!slim;trail=[];if(slim)["moi","ent"].forEach(function(v){if(sel[v]===auto[v])sel[v]="";});}
