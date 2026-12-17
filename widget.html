@@ -24,6 +24,8 @@ button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid
 .gr{display:flex;align-items:center;gap:1px;height:43px;padding:0 5px 0 8px}
 .gr+.gr{height:35px;padding-bottom:5px}
 .grip .sp{flex:1;align-self:stretch;min-width:22px;display:flex;align-items:center;padding-left:10px;font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden}
+.ver{margin-left:9px;font-size:13px;font-weight:500;color:var(--ink2)}
+.ver.old{font-weight:800;color:var(--ask)}
 .seg{display:flex;padding:2px;border-radius:7px;background:#DFE3DC}
 .seg button{height:27px;padding:0 9px;border:0;border-radius:5px;background:none;font-size:14px;font-weight:700}
 .seg button[aria-pressed=true]{background:var(--ink);color:#fff}
@@ -200,7 +202,7 @@ function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){retur
 function $(s,r){return (r||document).querySelector(s);}
 function $$(s,r){return [].slice.call((r||document).querySelectorAll(s));}
 function pl(n,a,b){return n+" "+(n>1?(b||a+"s"):a);}
-var UN="non-classe",D=null,PH=null,rev="",api=null,view="moi",fmt="compact",split=false,pin=true,sel={moi:"",ent:""},unfold={ech:1},opened={},drafts={},errs={},later=false,busy=false,starting=false,replying=false;
+var UN="non-classe",D=null,PH=null,rev="",api=null,view="moi",fmt="compact",split=false,pin=true,ver=null,old=false,sel={moi:"",ent:""},unfold={ech:1},opened={},drafts={},errs={},later=false,busy=false,starting=false,replying=false;
 
 var CAL='<svg width="14" height="14" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="2"><path d="M1.500 3h12v10.500h-12zM1.500 6.500h12M4.500 .5v3M10.500 .5v3"/></svg>',
  CLK='<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6.500"/><path d="M8 4v4.500l3 1.500"/></svg>',
@@ -321,6 +323,9 @@ function deptLists(d){return '<h4 id="att">Ce qui attend ('+d.wait.length+')</h4
  '<h4 id="prs">PR ouvertes ('+d.prs.length+')</h4>'+list(d.prs,rP,"Aucune PR ouverte.")+(d.closed.length?'<h4>Agents fermés ('+d.closed.length+')</h4>'+list(d.closed,rA,""):"");}
 
 /* ---- cadre ---- */
+/* La version qui tourne. « old » : les fichiers ont changé depuis l'ouverture de la fenêtre. */
+function vmark(){if(!ver)return "";var d=new Date(ver.at*1000),t=ver.at?day(ver.at)+", "+d.getHours()+" h "+("0"+d.getMinutes()).slice(-2):"inconnue";
+ return '<span class="ver'+(old?" old":"")+' pywebview-drag-region" title="'+esc(old?"Une nouvelle version est installée. Ferme ce widget et rouvre-le pour l'avoir.":"Version "+(ver.id||"sans numéro")+" du "+t)+'">'+esc(old?"Ferme et rouvre":"v. "+t)+'</span>';}
 function grip(){var n=I().questions.length,b=I().blocages.length,R=" pywebview-drag-region",S=split?"":'<div class="seg pywebview-drag-region" role="group" aria-label="Vue"><button data-view="moi" aria-pressed="'+(view==="moi")+'">Moi</button><button data-view="ent" aria-pressed="'+(view==="ent")+'">Entreprise</button></div>';
  var txt=fmt==="fold"?(n||b?'<span class="sig pywebview-drag-region">'+(n+b)+'</span>&nbsp;'+(b?"à régler":"à répondre"):"Rien n'attend"):split?(view==="moi"?"Moi":"Entreprise"):"Second brain",jd=split?"join":"split",jt=split?"Réunir en une fenêtre":"Séparer en deux fenêtres";
  var sp='<span class="sp pywebview-drag-region">',pt=pin?"Épinglé : toujours devant les autres fenêtres. Cliquer pour désépingler":"Épingler : garder devant les autres fenêtres",
@@ -328,8 +333,8 @@ function grip(){var n=I().questions.length,b=I().blocages.length,R=" pywebview-d
  (fmt==="fold"?"":'<button class="ic" data-do="'+jd+'" aria-label="'+jt+'" title="'+jt+'">'+ICO[jd]+'</button>'),
   P='<button class="ic" data-do="pin" aria-pressed="'+pin+'" aria-label="Épingler devant les autres fenêtres" title="'+pt+'">'+ICO.pin+'</button>',
   Q='<button class="ic" data-do="quit" aria-label="Fermer le widget" title="Fermer le widget">'+ICO.x+'</button>';
- if(fmt==="compact")return '<div class="grip two'+R+'"><div class="gr'+R+'">'+sp+txt+'</span>'+P+Q+'</div><div class="gr'+R+'">'+S+sp+'</span>'+F+'</div></div>';
- return '<div class="grip'+R+'">'+S+sp+txt+'</span>'+F+P+Q+'</div>';}
+ if(fmt==="compact")return '<div class="grip two'+R+'"><div class="gr'+R+'">'+sp+txt+vmark()+'</span>'+P+Q+'</div><div class="gr'+R+'">'+S+sp+'</span>'+F+'</div></div>';
+ return '<div class="grip'+R+'">'+S+sp+txt+(fmt==="wide"?vmark():"")+'</span>'+F+P+Q+'</div>';}
 function notes(){var e=Object.keys(D.pr_error),h="";if(!D.board)h+="Le tableau The Office ne répond pas : les agents ne sont pas à jour. ";if(e.length)h+="GitHub n'a pas répondu pour "+e.map(short).join(", ")+".";return h?'<p class="note">'+esc(h)+'</p>':"";}
 function cols(w,h,inner){return notes()+'<div class="cols"><div class="scroll"><div class="stage" style="width:'+w+'px;height:'+h+'px">'+inner+'</div></div><aside class="side det">'+detail(sel[view])+
  '<p style="margin-top:20px">'+(I().plus_tard.length?'<button class="lnk" data-sel="list:later">Reportées ('+I().plus_tard.length+')</button><br>':"")+(waitPr().length?'<button class="lnk" data-sel="list:prlater">PR en attente ('+waitPr().length+')</button><br>':"")+'<button class="lnk" data-do="reload">Actualiser GitHub</button> <span class="meta">'+(D.pr_at?"lu il y a "+span(D.pr_at):"lecture en cours")+'</span><br><button class="lnk" data-do="phone">Téléphone</button></p></aside></div>';}
@@ -447,7 +452,7 @@ function say(t,ok){var e=$("#toast");e.textContent=t;e.className="toast"+(ok?"":
 function typing(){var a=document.activeElement;return !!a&&a.tagName==="INPUT";}
 async function poll(){try{var s=await api.state(rev);if(!s.same&&s.data&&s.data.items){rev=s.rev;D=s.data;if(typing())later=true;else draw();}}catch(e){}}
 async function loop(){await poll();setTimeout(loop,D?3000:400);}
-function took(h){view=h.view;fmt=h.fmt;split=h.split;pin=h.pin;}
+function took(h){view=h.view;fmt=h.fmt;split=h.split;pin=h.pin;ver=h.version;old=h.old;}
 async function show(v,f){took(await api.show(v,f));draw();}
 async function act(d,e){var n=+d.num,r=d.repo,k=+d.n,ok,u=d.until;
  if(u==="pick"){u=drafts[d.num?"dq"+d.num:"d"+r+"#"+d.n];if(!u)return say("Choisis d'abord une date.",false);}
@@ -484,6 +489,6 @@ document.addEventListener("focusout",function(){if(later)setTimeout(function(){i
 /* pywebview déplace la fenêtre. Au relâchement, sa place est gardée. */
 document.addEventListener("mousedown",function(e){if(api&&e.target.matches&&e.target.matches(".pywebview-drag-region"))window.addEventListener("mouseup",function(){setTimeout(function(){api.moved();},150);},{once:true});});
 async function start(){if(api)return;api=window.pywebview.api;took(await api.hello());
- setInterval(async function(){var s=await api.hello();if(s.split!==split||s.fmt!==fmt||s.pin!==pin){split=s.split;fmt=s.fmt;pin=s.pin;draw();}},1500);loop();}
+ setInterval(async function(){var s=await api.hello();if(s.split!==split||s.fmt!==fmt||s.pin!==pin||s.old!==old){split=s.split;fmt=s.fmt;pin=s.pin;old=s.old;if(typing())later=true;else draw();}},1500);loop();}
 draw();if(window.pywebview&&window.pywebview.api&&window.pywebview.api.hello)start();else window.addEventListener("pywebviewready",start);
 </script></body></html>

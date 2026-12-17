@@ -71,6 +71,27 @@ def log(text):
             f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
 
 
+def files_stamp():
+    """Changes when the code on the disk does: a widget already open still runs the old one."""
+    out = []
+    for p in sorted(glob.glob(os.path.join(HERE, "*.py"))) + [PAGE]:
+        with contextlib.suppress(OSError):
+            st = os.stat(p)
+            out.append((p, st.st_size, st.st_mtime_ns))
+    return out
+
+
+def version(run=subprocess.run):
+    """{"id", "at"}: the commit this copy is on and its time. Without git, the date of the
+    newest file."""
+    with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+        r = run(["git", "-C", HERE, "log", "-1", "--format=%h %ct"], capture_output=True,
+                text=True, timeout=10, creationflags=_HIDDEN)
+        sha, at = (r.stdout or "").split()
+        return {"id": sha, "at": int(at)}
+    return {"id": "", "at": max((s[2] for s in files_stamp()), default=0) // 10**9}
+
+
 def transcript_of(sid):
     found = glob.glob(os.path.join(PROJECTS, "*", glob.escape(sid) + ".jsonl")) if sid else []
     return max(found, key=os.path.getmtime) if found else None
@@ -890,6 +911,7 @@ class Pane:
             return                       # still in the operator's hand
         if self._dragged():
             self.place(self.fmt)
+            log("moved to %d, %d" % self.placed[:2])
 
     def place(self, fmt):
         self._dragged()
@@ -921,7 +943,8 @@ class Bridge:
     def hello(self):
         p = self._pane
         return {"view": p.view, "fmt": p.fmt, "split": self._app.split,
-                "pin": self._app.pinned(p.fmt)}
+                "pin": self._app.pinned(p.fmt), "version": self._app.version,
+                "old": self._app.old()}
 
     def state(self, rev):
         self._pane.settle()
@@ -1032,6 +1055,7 @@ class App:
         self.send_now = threading.Event()
         self.phone = phone.Phone(store, self.send_now.set)
         self._ended, self._saved = False, None
+        self._files, self.version = files_stamp(), version()
         # The small formats stay in front. The large one does not, unless asked: it would
         # hide the terminal it opens.
         self.places, self.pins = {}, {"small": True, "wide": False}
@@ -1045,6 +1069,10 @@ class App:
                     "view": p["view"] if p["view"] in VIEWS else "moi",
                     "fmt": p["fmt"] if p["fmt"] in FORMATS else "compact",
                     "corners": {k: (int(x), int(y)) for k, (x, y) in p["corners"].items()}}
+
+    def old(self):
+        """True when the files changed since this window started: it must be reopened."""
+        return files_stamp() != self._files
 
     # -------- windows
     def pinned(self, fmt):
@@ -1214,7 +1242,7 @@ class App:
         if before:
             log("the last run (pid %s) ended without a word: program killed, crash or power cut"
                 % before)
-        log("start: pid %d" % os.getpid())
+        log("start: pid %d, version %s" % (os.getpid(), self.version["id"] or "unknown"))
 
     def ended(self, why):
         if self._ended:
