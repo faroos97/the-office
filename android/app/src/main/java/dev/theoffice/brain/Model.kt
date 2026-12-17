@@ -183,6 +183,11 @@ data class Look(val view: String = "moi", val open: List<String> = emptyList(), 
         else -> copy(open = open + k)
     }
 
+    /** Where the widget is once question [num] is answered: on the brain, still where the answer left
+     *  from, under the department it came from; anywhere else, on the tree with that question chosen. */
+    fun answered(num: Int): Look =
+        if (view == "ent" && open.lastOrNull() == "q:$num") this else copy(view = "moi", open = emptyList(), q = num)
+
     fun json(): JSONObject = JSONObject().put("view", view).put("open", JSONArray(open)).put("q", q).put("d", d)
 
     companion object {

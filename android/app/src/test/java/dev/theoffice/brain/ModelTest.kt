@@ -60,6 +60,13 @@ class ModelTest {
         assertEquals(listOf("dep:a:b", "q:4"), l.go("ent").go("dq:a:b:4").open)   // an id with a colon
         assertEquals(listOf("dep:x", "q:4"), l.go("dep:x").go("dq:mkt:4").open)  // over a page: one step
         assertEquals(listOf("q:4"), l.go("ent").go("dsel:mkt").go("q:4").open)   // a plain q: is as before
+        // once answered: the brain stays where the answer left from, the tree shows the question
+        val brain = l.go("ent").go("dq:site:4")
+        assertEquals(brain, brain.answered(4))
+        assertEquals(listOf("dep:site"), brain.answered(4).go("back").open)
+        assertEquals(Look("moi", emptyList(), 4), l.go("q:4").answered(4))
+        assertEquals(Look("moi", emptyList(), 4), l.go("prs").answered(4))
+        assertEquals(Look("moi", emptyList(), 4, "site"), l.go("ent").go("dsel:site").answered(4))   // not open: as before
         assertEquals(listOf("dep:site"), l.go("dep:site").open)
         assertEquals("site", l.go("dep:site").d)
         val far = Look("ent", listOf("prs", "pr:a/b:1"), 3, "site")
