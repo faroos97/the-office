@@ -20,10 +20,61 @@ class ModelTest {
          "echeances":[{"num":5,"kind":"echeance","text":"e","due":"2030-01-31 09:00"}],
          "prs":[{"repo":"exemple/site","number":7,"title":"t","ci":"ok","url":"https://evil.example/"}]}"""), got)
 
-    @Test fun theThreeFirstInThePcsOrder() {
-        assertEquals(listOf(1, 2, 3), board().first.map { it.num })
-        assertEquals("2 blocages, 1 échéance, 1 PR", Words.rest(board()))
+    @Test fun theOldestQuestionFirst() {
+        val b = Board.of(JSONObject("""
+            {"now":10,"at":10,"questions":[{"num":1,"kind":"question","text":"a","created":300,"dept":"site"},
+              {"num":2,"kind":"question","text":"b","created":100},
+              {"num":6,"kind":"question","text":"f","created":50,"send":{"state":"sent","say":"Oui"}}],
+             "blocages":[{"num":3,"kind":"blocage","text":"c","created":200}],
+             "departments":[{"id":"","label":"Entreprise","short":"Entreprise","agents":[]},
+              {"id":"site","label":"Site web","short":"Site","agents":[{"name":"Chef","state":"work","chief":true},{"name":"B","state":"wait"}]}]}"""), 10)
+        assertEquals(listOf(2, 3, 1), b.waiting.map { it.num })          // the one on its way waits no more
+        assertEquals("Entreprise", b.center.label)
+        assertEquals(listOf("site"), b.around.map { it.id })
+        assertEquals(1, b.around[0].busy)
+        assertEquals("site", b.questions[0].dept)
+        assertEquals(listOf("oui", "non", "texte"), board().questions[0].ways)
+        assertEquals(listOf("texte"), board().questions[1].ways)
+        assertEquals(listOf("fait"), board().blocks[0].ways)
         assertEquals("", board().questions[0].due)
+    }
+
+    @Test fun whereAWidgetIs() {
+        val l = Look()
+        assertEquals("moi", l.view)
+        assertEquals(listOf("q:4"), l.go("q:4").open)
+        assertEquals(listOf("q:4"), l.go("q:4").go("q:4").open)          // twice is once
+        assertEquals(listOf("prs", "pr:a/b:1"), l.go("prs").go("pr:a/b:1").open)
+        assertEquals(listOf("prs"), l.go("prs").go("pr:a/b:1").go("back").open)
+        assertEquals(emptyList<String>(), l.go("prs").go("pr:a/b:1").go("home").open)
+        assertEquals(Look("ent"), l.go("q:4").go("ent"))
+        assertEquals(7, l.go("sel:7").q)
+        assertEquals(Look("moi", emptyList(), 0), Look("ent", listOf("x"), 7).go("next"))
+        assertEquals("site", l.go("ent").go("dsel:site").d)
+        assertEquals(listOf("dep:site"), l.go("dep:site").open)
+        assertEquals("site", l.go("dep:site").d)
+        val far = Look("ent", listOf("prs", "pr:a/b:1"), 3, "site")
+        assertEquals(far, Look.of(far.json().toString()))
+        assertEquals(Look("moi", emptyList(), 0, null), Look.of(Look().json().toString()))
+        assertEquals(Look(), Look.of("pas du json"))
+        assertEquals(Look(), Look.of(null))
+    }
+
+    @Test fun whatBecomesOfAnAnswer() {
+        val g = Given(1, "Oui", "a", "", "Essai", "question", 5, "sent", 9)
+        val card = board().questions[0]
+        assertEquals("Envoyé", g.title)
+        assertEquals("Reçu", g.copy(state = "got").title)
+        assertEquals("Pas confirmé", g.copy(state = "unsure").title)
+        assertEquals(g, Given.next(g, null))                              // not read: unchanged
+        assertEquals("got", Given.next(g, card.copy(closed = true))?.state)
+        assertEquals("sent", Given.next(g.copy(state = "unsure"), card)?.state)   // "waiting" is on its way
+        assertNull(Given.next(g, card.copy(send = null)))                // the PC let go: it waits again
+        assertNull(Given.next(g, card.copy(send = Send("failed", "", "Oui", "X"))))
+        assertEquals("got", Given.next(g.copy(state = "got"), card.copy(send = null))?.state)
+        assertEquals(g, Given.of(g.json()))
+        val s = Shut(4, "q", "L'agent est passé à autre chose.", 77)
+        assertEquals(s, Shut.of(s.json()))
     }
 
     @Test fun oddDataIsEmptyNotACrash() {
@@ -39,15 +90,15 @@ class ModelTest {
         }
     }
 
-    @Test fun ageIsTheAgeOfTheData() {
+    @Test fun timeOfTheData() {
         val t = 1_900_000_000L                    // 17 March 2030, 17:46 UTC
         val b = board(now = 5000, at = 4100, got = t)
         assertEquals(t - 900, b.time)             // the PC's clock does not matter
-        assertEquals("Le widget du PC ne suit plus. Données de 17 h 31", Words.age(b, "", t, utc))
-        val ok = board(got = t)
-        assertEquals("À jour à 17 h 46", Words.age(ok, "", t, utc))
-        assertEquals("PC injoignable. Données de 17 mars à 17 h 46", Words.age(ok, "Éteint.", t + 86400, utc))
-        assertEquals("Pas encore de données.", Words.age(null, "", t, utc))
+        assertTrue(b.late)
+        assertFalse(board(got = t).late)
+        assertEquals("lu à 17 h 46", Words.read(t, t, false, utc))
+        assertEquals("lu le 17 mars", Words.read(t, t + 86400, false, utc))
+        assertEquals("lu le 17 mars à 17 h 46", Words.read(t, t + 86400, true, utc))
     }
 
     @Test fun words() {
@@ -57,6 +108,10 @@ class ModelTest {
         assertEquals("31 janv. à 9 h 00", Words.due("2030-01-31 09:00"))
         assertEquals("31 janv.", Words.due("2030-01-31"))
         assertEquals("bientôt", Words.due("bientôt"))
+        assertEquals("Vendredi 18 décembre à 10 h 00", Words.day("2026-12-18 10:00"))
+        assertEquals("Jeudi 31 janvier", Words.day("2030-01-31"))
+        assertEquals("bientôt", Words.day("bientôt"))
+        assertEquals("On publie\u00a0? À 9\u00a0h\u00a005, «\u00a0oui\u00a0»", Words.nb("On publie ? À 9 h 05, « oui »"))
     }
 
     @Test fun everyStateHasItsOwnWords() {
@@ -74,14 +129,20 @@ class ModelTest {
         assertEquals("Oui. mais demain", a.copy(how = "oui", text = "mais demain").say)
     }
 
-    @Test fun widgetNeverCutsALine() {
-        for (big in listOf(1f, 1.3f, 2f)) for (h in 50..600) {
-            val f = BrainWidget.Companion.Fit(300f, h.toFloat(), big)
-            val used = 60 + (if (f.age) 4 + 16 * big else 0f) + (if (f.rest) 6 + 17 * big else 0f) + f.rows * f.lines * 18f * big
-            assertTrue("$h dp, text x$big", f.rows == 0 || f.lines > 0 && used <= h)
+    @Test fun theSizeOfTheDrawing() {
+        val big = BrainWidget.Fit(374f, 419f)
+        assertTrue(big.big)
+        assertEquals(1f, big.s, .001f)
+        val small = BrainWidget.Fit(374f, 204f)
+        assertFalse(small.big)
+        assertEquals(204f, small.h, .01f)
+        val wide = BrainWidget.Fit(900f, 300f)                // a phone on its side: never past 1.25
+        assertTrue(wide.s <= 1.25f)
+        assertEquals(900f / wide.s, wide.w, .01f)
+        for (w in 250..500 step 10) for (h in 150..600 step 10) {
+            val f = BrainWidget.Fit(w.toFloat(), h.toFloat())
+            assertTrue("$w x $h", f.w * f.s <= w + .01f && f.h * f.s <= h + .01f)
         }
-        assertEquals(3 to 2, BrainWidget.Companion.Fit(300f, 225f, 1f).let { it.rows to it.lines })
-        assertEquals(1, BrainWidget.Companion.Fit(300f, 104f, 1f).rows)
     }
 
     @Test fun addresses() {

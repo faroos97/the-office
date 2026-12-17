@@ -2,6 +2,7 @@ package dev.theoffice.brain
 
 import android.content.Context
 import android.os.Build
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.security.GeneralSecurityException
@@ -52,6 +53,7 @@ class Brain private constructor(private val app: Context) {
                         vault.put("board", JSONObject().put("got", now).put("data", got.data).toString())
                         kept = Board.of(got.data, now)
                     }
+                    follow(now)
                     ""
                 }
                 is Reply.Refused -> if (got.code == 401) return gone(token) else got.text.ifEmpty { "Le PC a refusé." }
@@ -61,6 +63,51 @@ class Brain private constructor(private val app: Context) {
         }
         BrainWidget.draw(app)
     }
+
+    /** Where the answers given here have come to, and why an opened question is not there any more. */
+    private fun follow(now: Long) {
+        val b = board() ?: return
+        for (g in given) {
+            if (g.state == "got") continue
+            val c = b.cards.firstOrNull { it.num == g.num } ?: (card(g.num) as? Reply.Ok)?.let { Card.of(it.data) } ?: continue
+            val next = Given.next(g, c)
+            given(g.num, next?.copy(at = if (next.state == "got") now else next.at))
+            if (next?.state != "sent") drop(g.num)
+        }
+        val open = looks().mapNotNull { l -> l.open.lastOrNull()?.takeIf { it.startsWith("q:") }?.drop(2)?.toIntOrNull() }
+        for (num in open.toSet()) {
+            if (b.cards.any { it.num == num } || given.any { it.num == num }) continue
+            val c = (card(num) as? Reply.Ok)?.let { Card.of(it.data) } ?: continue
+            val why = if (c.closed) c.why else "${c.to} est passé à autre chose. Ta réponse n'arriverait plus."
+            vault.put("shut", Shut(num, c.text, why, if (c.closed) c.closedAt else 0).json().toString())
+        }
+    }
+
+    /** The last question that closed while it was open here. */
+    fun shut(num: Int): Shut? = saved("shut")?.let(Shut::of)?.takeIf { it.num == num }
+
+    /** Answers given here that are still followed, or whose end is recent. */
+    val given: List<Given> get() = saved("given")?.optJSONArray("all").let { a ->
+        val now = System.currentTimeMillis() / 1000
+        (0 until (a?.length() ?: 0)).map { Given.of(a!!.getJSONObject(it)) }.filter { it.state != "got" || now - it.at < 600 }
+    }
+
+    /** Answers already read by their agent leave the tree. */
+    fun letGo() = given.filter { it.state == "got" }.forEach { given(it.num, null) }
+
+    fun given(num: Int, g: Given?) = synchronized(own) {
+        val all = given.filter { it.num != num } + listOfNotNull(g)
+        vault.put("given", if (all.isEmpty()) null else JSONObject().put("all", JSONArray(all.map { it.json() })).toString())
+    }
+
+    // -------- where each widget is
+    fun look(id: Int) = Look.of(prefs.getString("look$id", null))
+
+    fun look(id: Int, l: Look) = prefs.edit().putString("look$id", l.json().toString()).apply()
+
+    fun lose(id: Int) = prefs.edit().remove("look$id").apply()
+
+    private fun looks() = prefs.all.keys.filter { it.startsWith("look") }.map { Look.of(prefs.getString(it, null)) }
 
     /** Removed on the PC: what it had sent does not stay here. */
     private fun gone(used: String) {
