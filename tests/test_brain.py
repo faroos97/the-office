@@ -136,6 +136,50 @@ class Questions(Base):
                                             NAMES), [1])
             self.assertEqual(self.open(c), [2])      # it also asks for something else
 
+    def test_why_a_question_is_asked(self):
+        end = "\n\nÉTAT : QUESTION : On publie ?"
+        for said, want in (
+                ("J'ai tout relu.\n\nLa page est prête. Si oui, elle part ce soir.",
+                 "La page est prête. Si oui, elle part ce soir."),
+                ("Deux choix :\n- le **bleu**\n- le vert", "Deux choix :\nle bleu\nle vert"),
+                ("La page est prête.\n\nOn publie ?", "La page est prête."),
+                ("La page est prête.\n\nRÉPONDU : Q3 | oui", "La page est prête."),
+                ("Voici le texte :\n```\nx = 1\n```", None),   # what it announces is not kept
+                ("Le jeton est ghp_abcdefghijklmnop1234.", None),
+                ("On publie ?", None), ("", None)):
+            self.assertEqual(brain.context(said + end, "On publie ?"), want, said)
+        self.assertIsNone(brain.context("Une phrase.\n\nSans la ligne.", "On publie ?"))
+        self.assertIsNone(brain.context(None, "On publie ?"))
+        long = brain.context(" ".join("Phrase numéro %d." % i for i in range(60)) + end, "On ?")
+        self.assertTrue(long.startswith("… Phrase numéro ") and long.endswith("numéro 59."))
+        self.assertLessEqual(len(long), brain.CONTEXT_MAX)
+        self.assertIsNone(brain.context("mot " * 400 + end, "On publie ?"))   # no whole sentence
+
+    def test_the_context_follows_the_question(self):
+        def ask(why, at):
+            with brain.connect() as c:
+                n = brain.agent_question(c, "On publie ?", why + "\n\nÉTAT : QUESTION : On publie ?",
+                                         "s", "Essai", None, {}, at)
+                return n, c.execute("SELECT detail FROM brain_items WHERE num=?", (n,)).fetchone()[0]
+        num, why = ask("La page est prête.", 10)
+        self.assertEqual(why, "La page est prête.")
+        self.assertEqual(ask("Le menu est corrigé.", 20), (num, "Le menu est corrigé."))
+        with brain.connect() as c:                       # noted before contexts were kept
+            c.execute("UPDATE brain_items SET detail=NULL")
+        self.assertEqual(ask("Le menu est corrigé.", 20), (num, "Le menu est corrigé."))
+
+    def test_what_looks_like_a_secret(self):
+        for secret in ("ghp_abcdefghijklmnop1234", "sk-ant-api03-abcdefghijk", "AKIAABCDEFGHIJKLMNOP",
+                       "aB3dE5gH7jK9mN1pQ3rS", "0123456789abcdef" * 2, "4111 1111 1111 1111"):
+            self.assertEqual(brain.hide("Avec %s, ça va ?" % secret), "Avec [masqué], ça va ?")
+        for text, want in (("mot de passe : soleil!", "mot de passe : [masqué]"),
+                           ("le code est 4512 ici", "le code est [masqué] ici"),
+                           ("https://moi:p4ss@x.exemple/a", "https://[masqué]@x.exemple/a")):
+            self.assertEqual(brain.hide(text), want)
+        for text in ("Le code postal change ?", "site #214 et marketing #40", "ma clé est prête",
+                     "Remis le 2026-12-18 14:30", "docs/PORTFOLIO-offre4-distributeurs.md"):
+            self.assertEqual(brain.hide(text), text)
+
     def test_scan_reads_each_answer_once(self):
         path = os.path.join(self.dir, "s.jsonl")
         with open(path, "w", encoding="utf-8") as f:

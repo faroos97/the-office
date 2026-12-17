@@ -217,6 +217,67 @@ def only_merges(text, names):
     return not [w for w in words if w not in known]
 
 
+# ---------------------------------------------------------------- why a question is asked
+CONTEXT_MAX = 600
+# What looks like a secret. A false alarm only hides a word, or leaves a question without its
+# context: the operator reads it on the PC. So when in doubt, it is one.
+_SECRET = re.compile(r"""
+    -----BEGIN[ ][A-Z ]*PRIVATE[ ]KEY-----[^-]*(?:-----END[ ][A-Z ]*-----)?
+  | \b(?:sk|pk|rk|whsec|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[a-z]|shp[a-z]{2}|tskey|re|npm)
+        [-_][\w-]{10,}
+  | \b(?:AKIA|ASIA)[A-Z0-9]{12,}\b | \bAIza[\w-]{20,} | \beyJ[\w-]{10,}(?:\.[\w-]+)*
+  | (?<=://)[^\s/@:]{1,80}:[^\s/@]{1,200}(?=@)
+  | \b[0-9a-fA-F]{32,}\b
+  | \b\d(?:[ -]?\d){12,18}\b
+    """, re.VERBOSE)
+_NAMED = re.compile(r"\b((?:mots?\sde\spasse|password|passwd|pwd|token|jeton|secret|api[ _-]?key"
+                    r"|cl[ée](?:\s(?:secr[èe]te|priv[ée]e|api|d'api))?|pin|nip|code)"
+                    r"(?:\sest)?\s?[:=]?\s?[«\"'`]?\s?)([^\s»\"'`]{4,})", re.IGNORECASE)
+_LONG = re.compile(r"[A-Za-z0-9_+=-]{20,}")
+HIDDEN = "[masqué]"
+
+
+def _random(word):
+    """Does a long word look drawn at random? Capitals, small letters and digits, mixed."""
+    kinds = ["d" if c.isdigit() else "U" if c.isupper() else "l" for c in word if c.isalnum()]
+    return kinds.count("d") >= 2 and len(set(kinds)) == 3 \
+        and sum(a != b for a, b in zip(kinds, kinds[1:])) >= 6
+
+
+def hide(text):
+    """The text with everything that looks like a secret blanked out."""
+    text = _SECRET.sub(HIDDEN, str(text or ""))
+    text = _NAMED.sub(lambda m: m.group(1) + (
+        HIDDEN if m.group(2) != HIDDEN and (re.search(r"[:=]", m.group(1))
+                                           or re.search(r"\d", m.group(2))) else m.group(2)), text)
+    return _LONG.sub(lambda m: HIDDEN if _random(m.group()) else m.group(), text)
+
+
+def context(whole, question):
+    """Why an agent asks: the paragraph its answer has just before the ÉTAT line, word for
+    word. None when there is none, when it only repeats the question or announces something
+    that is not plain text (code, a table, a quote), or when it holds what looks like a
+    secret. A long one keeps its last whole sentences, after a "…"."""
+    body = tree._compose(tree._end_of(whole)).rstrip().rpartition("\n")[0]
+    if not body.strip() or tree.declared(whole) is None:
+        return None
+    body = "\n".join(ln for ln in body.split("\n") if not marks(ln))
+    for block in reversed(tree._blocks(body)):
+        lines = [" ".join(tree._clean(ln).split()) for ln in block.split("\n")]
+        text = transcripts.plain("\n".join(ln for ln in lines if ln))
+        if text and not same_question(question, text, [], []):
+            break
+    else:
+        return None
+    if text.endswith(":") or hide(text) != text:
+        return None
+    if len(text) > CONTEXT_MAX:
+        cut = next((at for at in tree._stops(tree._mask(text))
+                    if len(text) - at < CONTEXT_MAX - 2 and text[at:].strip()), None)
+        return "… " + text[cut:].strip() if cut else None
+    return text
+
+
 # ---------------------------------------------------------------- the same question again
 def _words(text):
     flat = unicodedata.normalize("NFD", str(text or "").casefold())
@@ -301,11 +362,11 @@ def add(conn, kind, text, origin, at=None, session_id=None, agent=None, cwd=None
             if same_question(r["text"], text, old, refs) or r["session_id"] == session_id \
                     and same_merge(r["text"], text, old, refs):
                 if at > r["last_asked"]:
-                    conn.execute("UPDATE brain_items SET text=?, refs=?, asked=asked+1,"
-                                 " last_asked=?, session_id=?, agent=COALESCE(?, agent)"
-                                 " WHERE num=?",
-                                 (text, json.dumps(_merge_refs(old, refs)), at, session_id,
-                                  agent, r["num"]))
+                    conn.execute("UPDATE brain_items SET text=?, detail=?, refs=?,"
+                                 " asked=asked+1, last_asked=?, session_id=?,"
+                                 " agent=COALESCE(?, agent) WHERE num=?",
+                                 (text, detail, json.dumps(_merge_refs(old, refs)), at,
+                                  session_id, agent, r["num"]))
                 return r["num"]
     return conn.execute(
         "INSERT INTO brain_items (kind, origin, text, detail, session_id, agent, cwd, dept,"
@@ -393,7 +454,7 @@ def read_answer(conn, text, at, session_id, names):
     said = tree.declared(text)
     if said and said[0] == "question":
         add(conn, "question", said[1], "orchestrateur", at, session_id, "Orchestrateur",
-            refs=resolve_refs(said[1], text, names))
+            detail=context(text, said[1]), refs=resolve_refs(said[1], text, names))
 
 
 def scan(conn, session_id, path, names, since=None):
@@ -442,8 +503,12 @@ def agent_question(conn, text, whole, session_id, agent, cwd, names, at=None):
                         " ORDER BY num DESC LIMIT 1", (session_id,)).fetchone()
     if last and last["text"] == " ".join(text.split())[:TEXT_MAX] \
             and (not at or at <= max(last["last_asked"], last["closed"] or 0)):
+        if last["state"] == "open" and not last["detail"]:     # noted before contexts were kept
+            conn.execute("UPDATE brain_items SET detail=? WHERE num=?",
+                         (context(whole, text), last["num"]))
         return last["num"]         # the same answer, seen again
     return add(conn, "question", text, "agent", at, session_id, agent, cwd,
+               detail=context(whole, text),
                refs=resolve_refs(text, whole or text, names))
 
 
