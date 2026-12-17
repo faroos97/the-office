@@ -7,9 +7,10 @@ of Claude Code, then exactly this text in it. A permission prompt or a startup w
 no such prompt, so nothing can be typed there. A text the operator was writing is put back
 as it was.
 
-Nothing here starts by itself: no command and no server route, and nothing is read from a
-file to be sent. widget.py calls it after a click in its window. As for merging, a program
-running under the same Windows account could type into a console without this file.
+Nothing here starts by itself: no command and no route of The Office, and nothing is read
+from a file to be sent. widget.py calls it after a click in its window, or after an answer
+of the paired phone (phone.py), which needs its token. As for merging, a program running
+under the same Windows account could type into a console without this file.
 """
 import ctypes
 import json

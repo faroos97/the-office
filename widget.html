@@ -200,7 +200,7 @@ function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){retur
 function $(s,r){return (r||document).querySelector(s);}
 function $$(s,r){return [].slice.call((r||document).querySelectorAll(s));}
 function pl(n,a,b){return n+" "+(n>1?(b||a+"s"):a);}
-var UN="non-classe",D=null,rev="",api=null,view="moi",fmt="compact",split=false,pin=true,sel={moi:"",ent:""},unfold={ech:1},opened={},drafts={},errs={},later=false,busy=false,starting=false,replying=false;
+var UN="non-classe",D=null,PH=null,rev="",api=null,view="moi",fmt="compact",split=false,pin=true,sel={moi:"",ent:""},unfold={ech:1},opened={},drafts={},errs={},later=false,busy=false,starting=false,replying=false;
 
 var CAL='<svg width="14" height="14" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="2"><path d="M1.500 3h12v10.500h-12zM1.500 6.500h12M4.500 .5v3M10.500 .5v3"/></svg>',
  CLK='<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6.500"/><path d="M8 4v4.500l3 1.500"/></svg>',
@@ -297,6 +297,7 @@ function answer(x){
  return h;}
 function detail(key){
  var c=key.indexOf(":"),k=key.slice(0,c),v=key.slice(c+1),x;
+ if(k==="phone")return phoneView();
  if(k==="list")return lists(v);
  if(k==="q"){x=item(v);if(!x)return "";
   if(x.state==="closed")return '<p class="meta">Q'+x.num+", déjà réglé le "+day(x.closed)+", rien à faire ici, "+({orchestrateur:"notée par l'orchestrateur",clic:"réglée d'un clic",pr:"constatée sur GitHub",reponse:"réponse reçue dans la conversation",fait:"annoncée comme faite",retire:"retirée de la liste, sans prévenir personne",doublon:"regroupée"}[x.closed_by]||"")+'</p><h3>'+esc(x.text)+'</h3><p>'+(esc(x.answer)||"Fermé sans réponse. Cela ne compte pas comme un oui.")+'</p><div class="acts"><button class="b" data-do="reopen" data-num="'+x.num+'">Rouvrir</button></div>';
@@ -331,7 +332,14 @@ function grip(){var n=I().questions.length,b=I().blocages.length,R=" pywebview-d
  return '<div class="grip'+R+'">'+S+sp+txt+'</span>'+F+P+Q+'</div>';}
 function notes(){var e=Object.keys(D.pr_error),h="";if(!D.board)h+="Le tableau The Office ne répond pas : les agents ne sont pas à jour. ";if(e.length)h+="GitHub n'a pas répondu pour "+e.map(short).join(", ")+".";return h?'<p class="note">'+esc(h)+'</p>':"";}
 function cols(w,h,inner){return notes()+'<div class="cols"><div class="scroll"><div class="stage" style="width:'+w+'px;height:'+h+'px">'+inner+'</div></div><aside class="side det">'+detail(sel[view])+
- '<p style="margin-top:20px">'+(I().plus_tard.length?'<button class="lnk" data-sel="list:later">Reportées ('+I().plus_tard.length+')</button><br>':"")+(waitPr().length?'<button class="lnk" data-sel="list:prlater">PR en attente ('+waitPr().length+')</button><br>':"")+'<button class="lnk" data-do="reload">Actualiser GitHub</button> <span class="meta">'+(D.pr_at?"lu il y a "+span(D.pr_at):"lecture en cours")+'</span></p></aside></div>';}
+ '<p style="margin-top:20px">'+(I().plus_tard.length?'<button class="lnk" data-sel="list:later">Reportées ('+I().plus_tard.length+')</button><br>':"")+(waitPr().length?'<button class="lnk" data-sel="list:prlater">PR en attente ('+waitPr().length+')</button><br>':"")+'<button class="lnk" data-do="reload">Actualiser GitHub</button> <span class="meta">'+(D.pr_at?"lu il y a "+span(D.pr_at):"lecture en cours")+'</span><br><button class="lnk" data-do="phone">Téléphone</button></p></aside></div>';}
+/* ---- téléphone : le code n'est montré qu'ici, après un clic ---- */
+function phoneView(){var p=PH;if(!p)return '<h3>Téléphone</h3><p class="empty">Lecture…</p>';
+ if(!p.set)return '<h3>Téléphone</h3><p>Le téléphone n\'est pas configuré sur ce PC. Ajoute « phone » dans second_brain.json, puis rouvre le widget.</p>';
+ if(!p.on)return '<h3>Téléphone</h3><p class="why">L\'écoute n\'a pas démarré sur ce PC. Le détail est dans widget.log.</p>';
+ return '<h3>Téléphone</h3>'+(p.paired?'<p>Jumelé : <b>'+esc(p.paired.name)+'</b>, '+ago(p.paired.at)+'.</p><p class="meta">'+(p.paired.seen?"Vu il y a "+span(p.paired.seen)+".":"Pas encore vu depuis l\'ouverture du widget.")+'</p><p>Il peut lire les fiches et y répondre. Il ne peut pas fusionner une PR.</p>':'<p>Aucun téléphone jumelé.</p>')+
+ (p.code?'<div class="state"><p>Dans l\'application du téléphone :</p><p>Adresse<br><b>'+esc(p.host)+'</b></p><p>Code<br><b style="font-size:26px;letter-spacing:2px">'+esc(p.code.slice(0,4)+" "+p.code.slice(4))+'</b></p><p class="meta">Valable '+p.minutes+' minutes, une seule fois.'+(p.paired?" Le téléphone actuel sera remplacé.":"")+'</p></div>':"")+
+ '<div class="acts"><button class="b pri" data-do="phonecode">'+(p.paired?"Jumeler un autre téléphone":"Jumeler un téléphone")+'</button>'+(p.paired?'<button class="b" data-do="phoneoff">Retirer ce téléphone</button>':"")+'</div>';}
 
 /* ---- MOI : l'arbre ---- */
 /* Une branche = une catégorie ; une feuille = un élément. `max` limite les feuilles, le reste est compté. */
@@ -447,6 +455,9 @@ async function act(d,e){var n=+d.num,r=d.repo,k=+d.n,ok,u=d.until;
  if(d.do==="session"){ok=await api.open_session(d.sid);if(ok)say(ok,false);return;}
  if(d.do==="github")return api.open_pr(r,k);
  if(d.do==="quit")return api.quit();
+ if(d.do==="phone"){sel[view]="phone:";PH=null;draw(true);PH=await api.phone();return draw(true);}
+ if(d.do==="phonecode"){if(!e.isTrusted)return;ok=await api.phone_code();PH=Object.assign(await api.phone(),ok||{});return draw(true);}
+ if(d.do==="phoneoff"){if(!e.isTrusted)return;ok=await api.phone_remove();PH=await api.phone();draw(true);return say(ok?"Ce téléphone ne peut plus rien lire ni envoyer.":"Retiré, mais phone.json n'a pas pu être effacé. Efface ce fichier avant de rouvrir le widget, sinon le téléphone reviendra.",true);}
  if(d.do==="pin"){took(await api.pin(!pin));draw();return say(pin?"Épinglé : toujours devant les autres fenêtres.":"Désépinglé : les autres fenêtres peuvent passer devant.",true);}
  if(d.do==="reload"){say("Lecture de GitHub en cours.",true);return api.reload_prs();}
  if(d.do==="split"||d.do==="join"){split=(await (d.do==="split"?api.separate():api.reunite())).split;took(await api.hello());return draw();}

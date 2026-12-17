@@ -1,0 +1,138 @@
+package dev.theoffice.brain
+
+import android.content.Context
+import android.os.Build
+import org.json.JSONException
+import org.json.JSONObject
+import java.security.GeneralSecurityException
+import javax.crypto.Cipher
+
+/** What this phone knows: its pairing, the last cards read, and answers without a receipt. */
+class Brain private constructor(private val app: Context) {
+    private val prefs = app.getSharedPreferences("brain", Context.MODE_PRIVATE)
+    val vault = Vault(prefs)
+
+    private val address get() = prefs.getString("address", null)
+    val paired get() = address != null
+
+    /** Why the last reading failed; empty when it worked. */
+    val problem get() = prefs.getString("problem", "") ?: ""
+
+    /** True once the PC said it does not know this phone any more. */
+    val removed get() = prefs.getBoolean("removed", false)
+
+    private fun api(to: String = address ?: "") = Api { Tailnet.open(app, to, it) }
+
+    private fun token() = if (paired) vault.get("token") else null
+
+    /** The last cards read. Kept open in memory: every drawing asks for them. */
+    @Volatile private var kept: Board? = null
+
+    /** Held while the pairing or what came with it changes, never during a request. */
+    private val own = Any()
+
+    fun board(): Board? = kept ?: synchronized(own) { kept ?: saved("board")?.let { Board.of(it.getJSONObject("data"), it.getLong("got")) }.also { kept = it } }
+
+    private fun saved(name: String): JSONObject? = try {
+        vault.get(name)?.let(::JSONObject)
+    } catch (e: JSONException) {
+        null
+    }
+
+    /** Reads every card again and draws the widget. Off the main thread only. */
+    @Synchronized
+    fun refresh() {
+        val token = token()
+        if (token != null) {
+            val why = when (val got = api().state(token)) {
+                is Reply.Ok -> {
+                    val now = System.currentTimeMillis() / 1000
+                    synchronized(own) {
+                        if (token() != token) return         // forgotten, or paired again, meanwhile
+                        vault.put("board", JSONObject().put("got", now).put("data", got.data).toString())
+                        kept = Board.of(got.data, now)
+                    }
+                    ""
+                }
+                is Reply.Refused -> if (got.code == 401) return gone(token) else got.text.ifEmpty { "Le PC a refusé." }
+                is Reply.Silent -> got.why
+            }
+            if (paired) prefs.edit().putString("problem", why).commit()
+        }
+        BrainWidget.draw(app)
+    }
+
+    /** Removed on the PC: what it had sent does not stay here. */
+    private fun gone(used: String) {
+        synchronized(own) {
+            if (token() != used) return                      // a late reply about an older pairing
+            vault.clear()
+            kept = null
+            prefs.edit().putBoolean("removed", true).commit()
+        }
+        BrainWidget.draw(app)
+    }
+
+    fun card(num: Int): Reply = heard { api().card(it, num) }
+
+    private fun heard(ask: (String) -> Reply): Reply {
+        val used = token() ?: return Reply.Refused(401, GONE, JSONObject())
+        return ask(used).also { if (it is Reply.Refused && it.code == 401) gone(used) }
+    }
+
+    /** [opened] was opened by the operator just before: the answering token goes in with it. */
+    fun pair(to: String, code: String, opened: Cipher): String =
+        when (val got = api(to).pair(code, Build.MODEL)) {
+            is Reply.Ok -> try {
+                synchronized(own) {
+                    vault.keepAnswer(opened, got.data.getString("answer"))
+                    vault.put("token", got.data.getString("read"))
+                    prefs.edit().putString("address", to).putBoolean("removed", false).commit()
+                }
+                refresh()
+                RefreshJob.plan(app)
+                ""
+            } catch (e: GeneralSecurityException) {
+                LOST
+            } catch (e: JSONException) {
+                LOST
+            }
+            is Reply.Refused -> got.text
+            is Reply.Silent -> got.why
+        }
+
+    fun forget() {
+        synchronized(own) {
+            vault.clear()
+            kept = null
+        }
+        RefreshJob.cancel(app)
+        BrainWidget.draw(app)
+    }
+
+    // -------- answers the PC has not finished with, kept so that one is never counted twice
+    fun pending(num: Int): Answer? = saved("pending$num")?.let(Answer::of)
+
+    fun keep(a: Answer) = vault.put("pending${a.num}", a.json().toString())
+
+    fun drop(num: Int) = vault.put("pending$num", null)
+
+    fun draft(num: Int): String = vault.get("draft$num") ?: ""
+
+    fun draft(num: Int, text: String) {
+        if (paired) vault.put("draft$num", text.ifBlank { null })
+    }
+
+    fun send(token: String, a: Answer, confirm: String?): Reply = heard { api().answer(token, a, confirm) }
+
+    companion object {
+        const val GONE = "Ce téléphone a été retiré sur le PC. Jumelle-le de nouveau."
+        private const val LOST = "Le téléphone n'a pas pu ranger son accès. Demande un nouveau code et recommence."
+
+        @Volatile private var one: Brain? = null
+
+        fun of(context: Context): Brain = one ?: synchronized(this) {
+            one ?: Brain(context.applicationContext).also { one = it }
+        }
+    }
+}
