@@ -160,13 +160,13 @@ _NOT_MAIN = re.compile(r"\s*[❯>]?\s*(?:[(\[] [)\]]|[○◯⚪☐])\s+main(?!\S
 
 # The main conversation in the list under the prompt, whichever one is shown.
 _MAIN = re.compile(r"\s*[❯>]?\s*(?:[●◉⏺]|[(\[][^)\]][)\]]|[○◯⚪☐])\s+main(?!\S)")
-_AT = re.compile(r"[❯>]\s")
+_AT = re.compile("[❯>] ")                   # a plain space, unlike the prompt
 
 
 def in_list(lines, x, y):
     """Is the cursor in the list of conversations under the prompt? It stays there after
     one is chosen, and the prompt cannot be read until it comes back."""
-    if not 0 <= y < len(lines) or not _AT.match(lines[y]):
+    if x or not 0 <= y < len(lines) or not _AT.match(lines[y]):
         return False
     rule = y
     while rule >= 0 and not _RULE.search(lines[rule]):
@@ -203,13 +203,15 @@ def type_into(con, message, still_good, pause=time.sleep):
     want = _bare(message)
     seen = con.read()
     if in_list(*seen):
-        pause(0.1)
-        if con.read() != seen:
-            return "busy"                  # the operator is choosing: look again later
         if elsewhere(*seen):
             return "elsewhere"
         if not still_good():
             return "changed"
+        seen = con.read()                  # nothing between this look and the key
+        if not in_list(*seen):
+            return "busy"                  # it moved, or a permission opened: no key
+        if elsewhere(*seen):
+            return "elsewhere"
         con.write("\x1b", 27)              # back to the prompt, whose text does not change
         pause(0.3)
     box = _steady(con, pause)

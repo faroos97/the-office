@@ -144,6 +144,19 @@ class Typing(unittest.TestCase):
             self.assertEqual((type_into(s), s.keys, s.text), ("draft", ["\x1b"], "mon brouillon"))
         s = self.in_list(Screen(), ["> ● main"], 0)
         self.assertEqual((type_into(s, good=lambda: False), s.keys), ("changed", []))
+        s = self.in_list(Screen(), ["> ● main"], 0)      # a permission opens meanwhile
+
+        def asks():
+            s.read = Screen(shown=False).read
+            return True
+        self.assertEqual((type_into(s, good=asks), s.keys), ("busy", []))
+        s = self.in_list(Screen(), ["> ● main"], 0)      # or an agent is chosen
+
+        def chosen():
+            s.read = self.in_list(Screen(), agent, 1).read
+            return True
+        self.assertEqual((type_into(s, good=chosen), s.keys), ("elsewhere", []))
+        self.assertFalse(reply.in_list([RULE, "❯\xa0old", RULE, "❯\xa0", RULE, "  ● main"], 2, 3))
         s = self.in_list(Screen(), ["> 1. Yes", "  2. No"], 0)      # any other menu
         self.assertEqual((type_into(s), s.keys), ("busy", []))
 
