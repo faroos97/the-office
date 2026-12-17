@@ -295,6 +295,42 @@ def facts(path):
     return dict(out)
 
 
+_typed = {}
+
+
+def typed_at(path):
+    """When the operator last wrote in this conversation: epoch, or 0 when it is not known.
+    Claude Code marks what a person typed; a message of another agent or of the harness is
+    not it. Never raises."""
+    try:
+        size = os.path.getsize(path)
+        with _lock:
+            seen, at = _typed.get(path, (0, 0))
+        if size == seen:
+            return at
+        if size < seen:
+            seen, at = 0, 0
+        for pos, line in lines_from_end(path):
+            if pos < seen:
+                break
+            if b'"user"' not in line or b'"human"' not in line and b'"typed"' not in line:
+                continue
+            try:
+                o = _dict(json.loads(line))
+            except ValueError:
+                continue
+            if o.get("type") == "user" and not o.get("isSidechain") and not o.get("isMeta") and (
+                    _dict(o.get("origin")).get("kind") == "human"
+                    or o.get("promptSource") == "typed"):
+                at = _epoch(o.get("timestamp")) or at
+                break
+        with _lock:
+            _typed[path] = size, at
+        return at
+    except (OSError, TypeError, ValueError):
+        return 0
+
+
 def title(path):
     """The name the session was given, else the one Claude Code wrote for it, else None."""
     f = facts(path)

@@ -115,7 +115,7 @@ class Merge(Base):
             self.assertEqual(gh.calls, [])
 
     def test_the_confirmation_names_the_work_left(self):
-        for got, says in (((None, True), "aucune copie"), (([], True), "tout est sur GitHub"),
+        for got, says in (((None, True), "Rien n'est vérifié"), (([], True), "rien trouvé qui manque"),
                           (([], False), "PAS VÉRIFIÉ"),
                           ((["1 commit pas sur GitHub"], False), "TRAVAIL PAS ENVOYÉ")):
             with mock.patch("widget.left_behind", return_value=got):
@@ -272,17 +272,38 @@ class Places(Base):
     def test_a_question_the_agent_left_behind(self):
         s = self.store()
         num = self.ask("3", "On garde le bleu ?")
-        for text, now, where in (("On garde le bleu ?", True, "questions"), ("", False, "questions"),
+        for text, now, where in (("On garde le bleu ?", True, "questions"), ("", False, "depassees"),
                                  ("ÉTAT : PAUSE : attend ta réponse", False, "questions"),
                                  ("ÉTAT : PAUSE : attend la QA", False, "depassees"),
                                  ("C'est fait.", False, "depassees")):
-            with mock.patch.object(s, "last_answer", return_value=(text, now)):
-                items = s.refresh()["items"]
-            self.assertEqual([x["num"] for x in items[where]], [num])
+            # a teammate woke it (0), then the operator wrote in its window
+            for typed, place in ((0, "questions"), (time.time() + 9, where)):
+                with mock.patch.object(s, "last_answer", return_value=(text, now)), \
+                        mock.patch("transcripts.typed_at", return_value=typed):
+                    items = s.refresh()["items"]
+                self.assertEqual([x["num"] for x in items[place]], [num], (text, typed))
+        for text in ("ÉTAT : FINI : tout est prêt", "ÉTAT : QUESTION : et le vert ?"):
+            with mock.patch.object(s, "last_answer", return_value=(text, False)):
+                self.assertEqual(len(s.refresh()["items"]["depassees"]), 1, text)
         s.sends[num] = {"state": "sent", "note": "", "say": "Oui", "to": "Trois"}
         with mock.patch.object(s, "last_answer", return_value=("C'est fait.", False)), \
                 mock.patch.object(s, "recover"):
             self.assertEqual(len(s.refresh()["items"]["questions"]), 1)
+
+    def test_when_the_operator_last_typed(self):
+        path = os.path.join(self.dir, "talk.jsonl")
+
+        def add(at, **kw):
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(dict({"type": "user", "message": {"content": "x"},
+                                         "timestamp": "2026-01-01T00:00:%02dZ" % at}, **kw)) + "\n")
+            return widget.transcripts.typed_at(path) % 60
+        human = {"origin": {"kind": "human"}, "promptSource": "typed"}
+        self.assertEqual(widget.transcripts.typed_at(path), 0)
+        self.assertEqual([add(1), add(2, **human), add(3, isMeta=True, origin={"kind": "peer"}),
+                          add(4, origin={"kind": "task-notification"}, promptSource="system"),
+                          add(5, promptSource="typed"), add(6, type="assistant")],
+                         [0, 2, 2, 2, 5, 5])
 
     def test_closed_agents(self):
         old = os.path.join(self.dir, "t.jsonl")
@@ -389,8 +410,18 @@ class Places(Base):
         with open(os.path.join(side, "c.txt"), "w") as f:
             f.write("new")
         self.assertEqual(left()[0][2:], ["1 nouveau fichier jamais ajouté à git"])
+        run(side, "stash")
+        self.assertEqual(left()[0], ["1 commit pas sur GitHub", "1 remise de côté (git stash)",
+                                     "1 nouveau fichier jamais ajouté à git"])
+        run(side, "stash", "pop")
         run(side, "checkout", "--detach")
-        self.assertEqual(left()[0], ["1 commit pas sur GitHub"])
+        self.assertEqual(len(left()[0]), 3)                      # its folder counts still
+        run(side, "commit", "--allow-empty", "-m", "three")
+        self.assertIn("1 commit pas sur GitHub (dossier sans branche)", left()[0])
+        run(side, "branch", "autre")
+        self.assertIn("2 commits pas sur GitHub (branche locale « autre »)", left()[0])
+        run(side, "branch", "-D", "autre")
+        run(side, "reset", "--soft", "HEAD~1")
         stop = os.path.join(copy, ".git", "worktrees", "side", "rebase-merge")
         os.mkdir(stop)
         with open(os.path.join(stop, "head-name"), "w") as f:

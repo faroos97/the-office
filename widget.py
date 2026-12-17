@@ -126,12 +126,17 @@ def git(cwd, *args):
 
 def left_behind(repo, branch, sha, places, git=git):
     """(left, sure): what this PC still has for a pull request and GitHub does not. `left`
-    is None when no copy of the repository with that branch is found near `places`, else a
-    list: commits made after `sha` on the branch, files changed or never added in its folder
-    (what git ignores does not count). `sure` is False when a copy could not be compared, so
-    an empty list is then no proof."""
+    is None when nothing of that branch is found in the copies near `places`, else a list:
+    commits made after `sha` (on the branch, on another local branch built on it, or in a
+    folder on no branch), what was put aside (stash), files changed or never added (what git
+    ignores does not count). `sure` is False when something could not be compared, so an
+    empty list is then no proof."""
     out, found, sure, seen = [], False, True, set()
-    ref = "refs/heads/" + branch
+    ref, remote = "refs/heads/" + branch, "refs/remotes/origin/" + branch
+
+    def say(n, one, many, where=""):
+        if n:
+            out.append("%d %s%s" % (n, many if n > 1 else one, where))
     for place in places:
         code, url = git(place, "remote", "get-url", "origin")
         if code or not re.search(r"[/:]%s(\.git)?/?$" % re.escape(repo), url.strip(), re.I):
@@ -140,30 +145,58 @@ def left_behind(repo, branch, sha, places, git=git):
         if code or common in seen:
             continue
         seen.add(common)
-        if git(place, "rev-parse", "--verify", "-q", ref)[0]:
-            continue
-        found = True
-        code, n = git(place, "rev-list", "--count", "%s..%s" % (sha, ref))
-        if code:                                   # this copy never saw the version shown
-            sure = False
-        elif int(n or 0):
-            out.append("%d commit%s pas sur GitHub" % (int(n), "s" if int(n) > 1 else ""))
+        known = not git(place, "cat-file", "-e", sha + "^{commit}")[0]
+        code, refs = git(place, "for-each-ref", "--format=%(refname) %(upstream)", "refs/heads")
+        sure = sure and not code
+        refs = [r.partition(" ")[::2] for r in refs.splitlines()]
+        mine = [r for r, up in refs if r == ref or up == remote]
+        if known:
+            code, on = git(place, "for-each-ref", "--contains", sha, "--format=%(refname)",
+                           "refs/heads")
+            sure = sure and not code
+            others = [r for r in on.splitlines() if r not in mine]
+        else:                                      # this copy never saw the version shown
+            others, sure = [], sure and not mine
+        found = found or bool(mine)
+        for r in mine * known:
+            code, n = git(place, "rev-list", "--count", r, "^" + sha)
+            sure = sure and not code
+            say(int(n or 0), "commit pas sur GitHub", "commits pas sur GitHub",
+                "" if r == ref else " (branche locale « %s »)" % r[11:])
+        for r in others:
+            code, n = git(place, "rev-list", "--count", r, "^" + sha, "--not", "--remotes")
+            sure = sure and not code
+            say(int(n or 0), "commit pas sur GitHub", "commits pas sur GitHub",
+                " (branche locale « %s »)" % r[11:])
+            found = found or bool(int(n or 0))
+        code, aside = git(place, "stash", "list", "--format=%gs")
+        sure = sure and not code
+        names = [r[11:] for r in mine] or [branch]
+        n = sum(a.startswith(("WIP on %s:" % b, "On %s:" % b))
+                for a in aside.splitlines() for b in names)
+        say(n, "remise de côté (git stash)", "remises de côté (git stash)")
+        found = found or n > 0
         code, trees = git(place, "worktree", "list", "--porcelain")
         sure = sure and not code
         for lines in filter(None, (t.splitlines() for t in trees.split("\n\n"))):
             folder = lines[0].partition(" ")[2]
-            if "branch " + ref not in lines and not (
-                    "detached" in lines and _rebasing(folder, git) == ref):
+            if "detached" in lines and _rebasing(folder, git) not in mine:
+                if not known or git(folder, "merge-base", "--is-ancestor", sha, "HEAD")[0]:
+                    continue
+                found = True
+                code, n = git(folder, "rev-list", "--count", "HEAD", "^" + sha,
+                              *["^" + r for r in mine + others], "--not", "--remotes")
+                sure = sure and not code
+                say(int(n or 0), "commit pas sur GitHub", "commits pas sur GitHub",
+                    " (dossier sans branche)")
+            elif "detached" not in lines and not any("branch " + r in lines for r in mine):
                 continue
             code, changed = git(folder, "status", "--porcelain", "--untracked-files=all")
             sure, changed = sure and not code, changed.splitlines()
             new = sum(c.startswith("??") for c in changed)
-            for n, one, many in (
-                    (len(changed) - new, "fichier modifié", "fichiers modifiés"),
-                    (new, "nouveau fichier jamais ajouté à git",
-                     "nouveaux fichiers jamais ajoutés à git")):
-                if n:
-                    out.append("%d %s" % (n, many if n > 1 else one))
+            say(len(changed) - new, "fichier modifié", "fichiers modifiés")
+            say(new, "nouveau fichier jamais ajouté à git",
+                "nouveaux fichiers jamais ajoutés à git")
     return (out if found else None), sure
 
 
@@ -294,6 +327,7 @@ class Store:
         self.lock, self.merging = threading.RLock(), threading.Lock()
         self.snapshot, self.rev, self.refreshed = {}, "", 0
         self.starting, self.launched = threading.Lock(), 0
+        self.met = set()                # every session seen open since the start
         self.sends, self.replying = {}, threading.Lock()     # answers on their way, by number
         self.recovering, self.recovered = threading.Lock(), False
         self.building = threading.Lock()         # one refresh at a time: the last one is right
@@ -402,6 +436,7 @@ class Store:
         A conversation that is open again is not closed."""
         here = set(sessions() if live is None else live)
         here |= {a["session_id"] for a in (self.board or {}).get("agents") or []}
+        self.met |= here
         try:
             with open(os.path.join(self.source, "reaper_registry.json"), encoding="utf-8") as f:
                 got = {r.get("session_id") or i: r for i, r in enumerate(json.load(f))}
@@ -414,7 +449,7 @@ class Store:
             path = None if r.get("closed") else transcript_of(r.get("session_id"))
             if r.get("closed"):
                 records.append(r)
-            elif path and time.time() - os.path.getmtime(path) > START_WAIT:
+            elif path and (sid in self.met or time.time() - os.path.getmtime(path) > START_WAIT):
                 records.append(dict(r, closed=os.path.getmtime(path)))
         for r in sorted(records, key=lambda r: -r["closed"])[:30]:
             path = transcript_of(r.get("session_id"))
@@ -497,6 +532,8 @@ class Store:
         got = {self.open[(r, n)]["dept"] for r, n in x["refs"] if (r, n) in self.open}
         if len({g.partition("/")[0] for g in got}) == 1:
             return got.pop() if len(got) == 1 else got.pop().partition("/")[0]
+        if x["origin"] == "orchestrateur" and not got and self.cfg.get("center"):
+            return self.cfg["center"]              # the floor manager's own question
         return self.place(x["agent"], x["session_id"], x["cwd"]) \
             if x["origin"] == "agent" and not got else prs.UNSORTED
 
@@ -505,6 +542,13 @@ class Store:
         with self.building:
             self.recover()
             return self._refresh()
+
+    def went_on(self, x):
+        got = tree.declared(x["said"] or "")
+        if got and got[0] != "pause":
+            return True
+        return transcripts.typed_at(transcript_of(x["session_id"])) > x["last_asked"] \
+            and not self.still_waits(x["said"])
 
     def still_waits(self, said):
         """Does this answer pause on the operator ("attend ta réponse")? `operator` in the
@@ -537,11 +581,9 @@ class Store:
                 if x["state"] == "open":
                     x.update(self.answerable(x, boss_sid))
                 x.pop("cwd")
-        # The agent went on without an answer here: it waits for nothing any more.
-        going = [x for x in items["questions"] if x.get("moved")
-                 and (x["said"] or transcripts.facts(transcript_of(x["session_id"]))["phase"]
-                      == "working")                 # a new turn began: someone wrote to it
-                 and not self.still_waits(x["said"])
+        # Left behind: the operator wrote to the agent since, or it says it is done or asks
+        # something else. Another agent waking it, or a pause, answers nothing.
+        going = [x for x in items["questions"] if x.get("moved") and self.went_on(x)
                  and (x["send"] or {}).get("state") not in ("waiting", "typing", "sent")]
         items["questions"] = [x for x in items["questions"] if x not in going]
         items["depassees"] = going
@@ -664,7 +706,7 @@ class Store:
         who = self.target(x, seen)
         live = find_session(who["sid"], who["title"])
         got = {"to": who["to"], "yes_no": False, "said": "", "moved": False, "confirm": False,
-               "twins": live["twins"] if live else 0}
+               "twins": live["twins"] if live else 0, "here": bool(live)}
         if x["kind"] == "question":
             text, now = self.last_answer(who["sid"], x["text"])
             got.update(yes_no=reply.yes_no(x["text"]), confirm=reply.risky(x["text"]),
@@ -896,7 +938,11 @@ class Store:
         with contextlib.suppress(OSError, ValueError, AttributeError):
             with open(os.path.join(self.source, "reaper_registry.json"), encoding="utf-8") as f:
                 cwds += [r.get("cwd") for r in json.load(f)][::-1]
-        return [c for c in dict.fromkeys([HERE] + cwds) if c and os.path.isdir(c)][:40]
+        out = [c for c in dict.fromkeys([HERE] + cwds) if c and os.path.isdir(c)][:40]
+        for c in list(out):                        # a repository inside the folder, or above
+            with contextlib.suppress(OSError):
+                out += [f.path for f in os.scandir(c) if os.path.exists(os.path.join(f.path, ".git"))]
+        return list(dict.fromkeys(out))[:100]
 
     def _merge(self, repo, number, sha, confirm):
         pr = prs.shape(prs.fetch_one(repo, number, self.run), repo, time.time(),
@@ -915,11 +961,12 @@ class Store:
         safe = "Sécurité : vérifiée." if pr["security"]["verified"] \
             else "Sécurité : non vérifiée."
         left, sure = left_behind(repo, pr["branch"], sha, self.places())
-        local = "Travail local : aucune copie de cette branche trouvée sur ce PC." if left is None \
+        local = "Travail local : cette branche n'a pas été trouvée dans les dossiers des agents." \
+            " Rien n'est vérifié." if left is None \
             else "ATTENTION : TRAVAIL LOCAL PAS VÉRIFIÉ. Ce PC a une copie de cette branche," \
             " mais git n'a pas pu la comparer à GitHub." if not left and not sure \
-            else "Travail local : tout est sur GitHub." if not left else \
-            "ATTENTION : TRAVAIL PAS ENVOYÉ. Cette branche a encore %s sur ce PC. Cette fusion" \
+            else "Travail local : rien trouvé qui manque sur GitHub." if not left else \
+            "ATTENTION : TRAVAIL PAS ENVOYÉ. Ce PC a encore pour cette PR : %s. Cette fusion" \
             " ne les prendra pas." % ", ".join(left)
         if not confirm("Fusionner cette PR ?\n\nDépôt : %s\nNuméro : #%d\nTitre : %s\n\n"
                        "Vers : %s\nVersion : %s\n%s\n%s\n%s\n\nOui (Yes) : la fusion part tout de suite."
