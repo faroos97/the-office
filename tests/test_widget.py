@@ -302,8 +302,17 @@ class Places(Base):
         self.assertEqual(widget.transcripts.typed_at(path), 0)
         self.assertEqual([add(1), add(2, **human), add(3, isMeta=True, origin={"kind": "peer"}),
                           add(4, origin={"kind": "task-notification"}, promptSource="system"),
-                          add(5, promptSource="typed"), add(6, type="assistant")],
-                         [0, 2, 2, 2, 5, 5])
+                          add(5, promptSource="typed"), add(6, type="assistant"),
+                          add(7, type="attachment", attachment={"type": "queued_command", **human}),
+                          add(8, type="attachment", attachment={"type": "queued_command",
+                                                                "origin": {"kind": "peer"}})],
+                         [0, 2, 2, 2, 5, 5, 7, 7])
+        with open(path, "a", encoding="utf-8") as f:              # half a line, then the rest
+            f.write('{"type": "user", "promptSource": "typed", ')
+        self.assertEqual(widget.transcripts.typed_at(path) % 60, 7)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write('"timestamp": "2026-01-01T00:00:09Z"}\n')
+        self.assertEqual(widget.transcripts.typed_at(path) % 60, 9)
 
     def test_closed_agents(self):
         old = os.path.join(self.dir, "t.jsonl")
@@ -427,6 +436,10 @@ class Places(Base):
         with open(os.path.join(stop, "head-name"), "w") as f:
             f.write("refs/heads/feat/x\n")
         self.assertEqual(len(left()[0]), 3)
+        run(copy, "worktree", "add", "-b", "feat/y", side + "2")
+        shutil.rmtree(side + "2")                                 # deleted by hand
+        self.assertEqual(left(branch="feat/y"), (
+            ["1 commit pas sur GitHub (branche locale « feat/x »)"], True))
 
     def test_path_rules(self):
         rules = self.store().rules

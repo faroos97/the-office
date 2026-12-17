@@ -180,8 +180,11 @@ def left_behind(repo, branch, sha, places, git=git):
         sure = sure and not code
         for lines in filter(None, (t.splitlines() for t in trees.split("\n\n"))):
             folder = lines[0].partition(" ")[2]
-            if "detached" in lines and _rebasing(folder, git) not in mine:
-                if not known or git(folder, "merge-base", "--is-ancestor", sha, "HEAD")[0]:
+            if any(x.startswith("prunable") for x in lines):
+                continue                           # its folder was deleted
+            busy = _rebasing(folder, git) if "detached" in lines else None
+            if "detached" in lines and busy not in mine:
+                if busy or not known or git(folder, "merge-base", "--is-ancestor", sha, "HEAD")[0]:
                     continue
                 found = True
                 code, n = git(folder, "rev-list", "--count", "HEAD", "^" + sha,

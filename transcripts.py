@@ -310,15 +310,26 @@ def typed_at(path):
             return at
         if size < seen:
             seen, at = 0, 0
+        first = True
         for pos, line in lines_from_end(path):
             if pos < seen:
                 break
-            if b'"user"' not in line or b'"human"' not in line and b'"typed"' not in line:
+            if first:
+                first = False
+                if pos + len(line) >= size:        # still being written: read it next time
+                    size = pos
+                    continue
+            if b'"human"' not in line and b'"typed"' not in line:
                 continue
             try:
                 o = _dict(json.loads(line))
             except ValueError:
                 continue
+            sent = _dict(o.get("attachment"))      # written while the agent was working
+            if sent.get("type") == "queued_command" and not o.get("isSidechain") \
+                    and _dict(sent.get("origin")).get("kind") == "human":
+                at = _epoch(o.get("timestamp")) or at
+                break
             if o.get("type") == "user" and not o.get("isSidechain") and not o.get("isMeta") and (
                     _dict(o.get("origin")).get("kind") == "human"
                     or o.get("promptSource") == "typed"):
