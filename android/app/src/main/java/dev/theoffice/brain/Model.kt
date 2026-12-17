@@ -173,8 +173,12 @@ data class Look(val view: String = "moi", val open: List<String> = emptyList(), 
         k.startsWith("sel:") -> copy(q = k.drop(4).toIntOrNull() ?: 0, open = emptyList())
         k.startsWith("dsel:") -> copy(d = k.drop(5), open = emptyList())
         k.startsWith("dep:") && open.isEmpty() -> copy(d = k.drop(4), open = listOf(k))
-        // A question read from the brain's chosen department: Retour leads back to that department.
-        k.startsWith("q:") && open.isEmpty() && view == "ent" && d != null -> copy(open = listOf("dep:$d", k))
+        // "dq:<department>:<num>", a question read from the department the brain shows:
+        // it opens over that department's page, so Retour leads there.
+        k.startsWith("dq:") -> ("q:" + k.substringAfterLast(':')).let { q ->
+            val id = k.drop(3).substringBeforeLast(':')
+            if (open.isEmpty()) copy(d = id, open = listOf("dep:$id", q)) else go(q)
+        }
         open.lastOrNull() == k || k.isEmpty() -> this
         else -> copy(open = open + k)
     }

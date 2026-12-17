@@ -538,7 +538,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
         }
         block("dep:${d.id}", if (!f.known) "État inconnu" else "${d.busy} au travail" + if (big) " sur ${d.agents.size}" else "",
             Say(name, pen.fit(name, gw - 4, if (big) 22f else 18f, 14f, 700), 1), Say(who, 15f, if (pen.fs > 1.1f && big) 1 else 2),
-            if (q != null) (if (big) listOf("q:${q.num}" to "Lire la question", "dep:${d.id}" to "L'équipe") else listOf("q:${q.num}" to "La question"))
+            if (q != null) (if (big) listOf("dq:${d.id}:${q.num}" to "Lire la question", "dep:${d.id}" to "L'équipe") else listOf("dq:${d.id}:${q.num}" to "La question"))
             else listOf("dep:${d.id}" to "Voir l'équipe"), said(d))
     }
 
@@ -704,7 +704,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
             val why = sent?.let { "${it.title} : « ${it.say} »." } ?: s?.let { it.why + if (it.at > 0) " C'était ${hour(it.at)}." else "" }
                 ?: if (f.old) "Elle n'est plus dans la dernière lecture." else "Elle n'attend plus ta réponse."
             return rise(::endLeaf, back(), listOf(Row("title", if (sent != null) "Déjà répondu" else "Question fermée", size = if (big) 26f else 18f)) +
-                listOf(c?.text ?: s?.text ?: "", why).filter { it.isNotEmpty() }.map { Row("body", it, top = 8f) }, listOf("back" to back(true)))
+                listOf(c?.text ?: s?.text ?: "", why).filter { it.isNotEmpty() }.map { Row("body", it, top = 8f) }, listOf(if (me) "moi" to "Revenir à l'arbre" else "back" to back(true)))
         }
         val why = c.detail.ifEmpty { if (c.question) "$NO_WHY Touche Écrire pour en demander une." else NO_WHY }
         val place = h - (if (big) 72 + 76 else 58 + 63) - if (f.old) 24 else 0
