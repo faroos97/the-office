@@ -420,6 +420,39 @@ class Quoted(Base):
         self.send(self.yes())
         self.assertEqual(self.row(num)["state"], "open")
 
+    def test_asked_again_in_the_same_words_stays_open(self):
+        line = "Voici.\n\nÉTAT : QUESTION : " + self.Q
+        self.write("s1", type="summary")
+        self.hook("Stop", last=line)
+        with brain.connect() as c:
+            first = brain.items(c)["autres"][0]["num"]
+        later = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=1)
+        self.write("s1", type="user", origin=self.HUMAN, timestamp=later.isoformat(),
+                   message={"role": "user", "content": self.yes()})
+        time.sleep(1.1)
+        self.hook("Stop", last=line)
+        with brain.connect() as c:
+            left = [x["num"] for x in brain.items(c)["autres"]]
+        self.assertEqual(self.row(first)["state"], "closed")
+        self.assertEqual(len(left), 1)
+        self.assertNotEqual(left[0], first)
+
+    def test_an_error_reading_the_answer_does_not_lose_the_question(self):
+        line = "ÉTAT : QUESTION : " + self.Q
+        began = time.time()
+        num = self.put(at=began - 100)
+        self.write("s1", type="user", origin=self.HUMAN,
+                   timestamp=datetime.datetime.fromtimestamp(
+                       began - 50, datetime.timezone.utc).isoformat(),
+                   message={"role": "user", "content": self.yes()})
+        with mock.patch.object(brain, "close_quoted", side_effect=ValueError("panne")):
+            self.hook("Stop", last=line)
+        with brain.connect() as c:
+            self.assertIsNone(brain.get_meta(c, "brain:quoted:s1"))   # read again later
+        self.assertGreater(self.row(num)["last_asked"], began - 1)     # the Stop went on
+        self.hook("UserPromptSubmit")
+        self.assertEqual(self.row(num)["state"], "open")   # that Yes was for the time before
+
     def test_what_reply_compose_writes_closes(self):
         for how, numbered in (("oui", True), ("non", False)):
             num = self.put()

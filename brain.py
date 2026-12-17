@@ -511,16 +511,21 @@ def scan(conn, session_id, path, names, since=None):
     set_meta(conn, key, at)
 
 
-def agent_question(conn, text, whole, session_id, agent, cwd, names, at=None):
+def agent_question(conn, text, whole, session_id, agent, cwd, names, at=None, ended=False):
     """The question another agent ends on. Its marks are ignored: only the floor manager
-    closes a question with a line."""
+    closes a question with a line. `ended`: its turn just ended, so this is a new asking
+    and not an old answer read again."""
     last = conn.execute("SELECT * FROM brain_items WHERE session_id=? AND kind='question'"
                         " ORDER BY num DESC LIMIT 1", (session_id,)).fetchone()
     if last and last["text"] == " ".join(text.split())[:TEXT_MAX] \
-            and (not at or at <= max(last["last_asked"], last["closed"] or 0)):
+            and (at <= max(last["last_asked"], last["closed"] or 0) if at
+                 else not (ended and last["state"] == "closed")):
         if last["state"] == "open" and not last["detail"]:     # noted before contexts were kept
             conn.execute("UPDATE brain_items SET detail=? WHERE num=?",
                          (context(whole, text), last["num"]))
+        if ended:                  # so that the answer to the asking before cannot close it
+            conn.execute("UPDATE brain_items SET last_asked=? WHERE num=? AND state='open'",
+                         (time.time(), last["num"]))
         return last["num"]         # the same answer, seen again
     return add(conn, "question", text, "agent", at, session_id, agent, cwd,
                detail=context(whole, text),
@@ -700,9 +705,13 @@ def on_hook(event, session_id, cwd, transcript, last_message=None, source=None):
     with connect(timeout=1) as conn:
         boss = get_meta(conn, "manager")
         names = aliases(cfg)
-        # before the question this turn ends on is noted: asked again, it stays open
+        # before the question this turn ends on is noted: asked again, it is open again
         if event != "SessionStart" and session_id and transcript and os.path.isfile(transcript):
-            read_typed(conn, session_id, transcript)
+            try:
+                read_typed(conn, session_id, transcript)
+                conn.commit()
+            except Exception:          # what follows must run all the same
+                conn.rollback()        # and the same messages are read next time
         if session_id == boss:
             if transcript and os.path.isfile(transcript):
                 scan(conn, session_id, transcript, names)
@@ -718,7 +727,8 @@ def on_hook(event, session_id, cwd, transcript, last_message=None, source=None):
                     row = conn.execute("SELECT name FROM spawns WHERE session_id=?",
                                        (session_id,)).fetchone()
                 name = (row and row["name"]) or transcripts.title(transcript)
-                agent_question(conn, said[1], text, session_id, name, cwd, names)
+                agent_question(conn, said[1], text, session_id, name, cwd, names,
+                               ended=True)
     return ""
 
 
