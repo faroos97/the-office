@@ -210,7 +210,9 @@ def _rebasing(folder, git):
                    name + "/head-name")[1].strip()
         with contextlib.suppress(OSError, ValueError):
             with open(path, encoding="utf-8") as f:
-                return f.read().strip()
+                name = f.read().strip()
+            if name.startswith("refs/heads/"):     # else it was on no branch before either
+                return name
     return None
 
 

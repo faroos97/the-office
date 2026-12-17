@@ -436,6 +436,11 @@ class Places(Base):
         with open(os.path.join(stop, "head-name"), "w") as f:
             f.write("refs/heads/feat/x\n")
         self.assertEqual(len(left()[0]), 3)
+        with open(os.path.join(stop, "head-name"), "w") as f:     # a rebase begun on no branch
+            f.write("detached HEAD\n")
+        self.assertEqual(len(left()[0]), 3)
+        with open(os.path.join(stop, "head-name"), "w") as f:
+            f.write("refs/heads/feat/x\n")
         run(copy, "worktree", "add", "-b", "feat/y", side + "2")
         shutil.rmtree(side + "2")                                 # deleted by hand
         self.assertEqual(left(branch="feat/y"), (
