@@ -28,10 +28,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Over the home screen, never in the recent apps: the writing and the fingerprint. -->
         <activity
-            android:name=".CardActivity"
+            android:name=".AnswerActivity"
+            android:excludeFromRecents="true"
             android:exported="false"
-            android:parentActivityName=".MainActivity"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Panel"
             android:windowSoftInputMode="adjustResize" />
 
         <receiver
@@ -45,7 +50,7 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_info" />
         </receiver>
-        <receiver android:name=".RefreshTap" android:exported="false" />
+        <receiver android:name=".Tap" android:exported="false" />
 
         <service
             android:name=".RefreshJob"

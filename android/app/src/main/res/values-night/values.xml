@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The widget follows the phone's theme; the pairing screen stays light. -->
+    <color name="w_paper">#14181B</color>
+    <color name="w_ink">#F1F3EF</color>
+    <color name="w_line">#C3C9C5</color>
+    <color name="w_dot">#D3D8D4</color>
+    <color name="w_bad">#A3200D</color>
+    <color name="p_sheet">#222A2F</color>
+    <color name="p_ink">#F1F3EF</color>
+    <color name="p_field">#14181B</color>
+</resources>

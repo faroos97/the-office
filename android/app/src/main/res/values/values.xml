@@ -9,7 +9,21 @@
     <color name="tint">#E4E9FF</color>
     <color name="bad">#A3200D</color>
 
-    <string name="widget_about">Les questions qui t\'attendent, les échéances et les PR ouvertes.</string>
+    <!-- The widget: its ground is ink, or "ask" when something waits. values-night turns these over. -->
+    <color name="w_paper">#F3F4F0</color>
+    <color name="w_ink">#14181B</color>
+    <color name="w_line">#4A5359</color>
+    <color name="w_dot">#333B40</color>
+    <color name="w_bad">#FF9C8C</color>
+    <color name="w_on">#FFFFFF</color>
+    <color name="w_on_line">#5E78FF</color>
+    <color name="w_on_dot">#0722C4</color>
+    <!-- The panels over the home screen. -->
+    <color name="p_sheet">#FFFFFF</color>
+    <color name="p_ink">#14181B</color>
+    <color name="p_field">#F3F4F0</color>
+
+    <string name="widget_about">Ton arbre et ton entreprise : ce qui t\'attend, et de quoi y répondre.</string>
 
     <style name="App" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:colorPrimary">@color/ink</item>
@@ -22,6 +36,18 @@
         <item name="android:statusBarColor">@color/paper</item>
         <item name="android:navigationBarColor">@color/paper</item>
         <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <!-- Over the home screen: the fingerprint and the writing panels. -->
+    <style name="Panel" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.48</item>
+        <item name="android:colorAccent">@color/ask</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
     </style>
     <style name="W" parent="android:Widget.TextView">
         <item name="android:textColor">@color/ink</item>

@@ -5,9 +5,12 @@ on 127.0.0.1; `tailscale serve` (scripts/serve_phone.ps1) is what the phone reac
 the private tailnet. Four routes, and nothing else:
 
     POST /v1/pair        a code shown in the widget window -> the phone's two tokens
-    GET  /v1/state       the cards, without the agents' long answers
+    GET  /v1/state       the cards, without the agents' long answers, and the departments:
+                         names of the agents and whether they work, wait or rest
     GET  /v1/card/<num>  one card, with the answer it ends
     POST /v1/answer      one answer to one card
+
+What looks like a password or a key is blanked out of everything that leaves (brain.hide).
 
 An answer goes through Store.reply, like a click in the window: same checks, same waiting
 line. There is no route to merge, to start or open a session, to run a command or to pair a
@@ -34,6 +37,9 @@ import time
 import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import brain
+import tree
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 FILE = os.path.join(HERE, "phone.json")       # git-ignored: two hashes and a name
 PORT = 8795
@@ -45,6 +51,26 @@ KEPT = 200                                    # answers remembered against a dou
 _ID = re.compile(r"[0-9a-fA-F-]{16,64}")
 GONE = "Ce téléphone n'est pas jumelé, ou il a été retiré."
 _GROUPS = ("questions", "blocages", "echeances")
+_GOING = ("waiting", "typing", "sent")
+# A question about something only the PC shows: no answer from the phone can be a good one.
+AT_THE_PC = re.compile(r"""
+    \b(?:à|sur)\s(?:l['’]|ton\s|cet\s|un\s)écran\b
+  | \b(?:dans|sur|ferme[rs]?|ouvre|ouvrir|clique[rs]?|regarde[rs]?)\s(?:\w+\s)?
+        (?:la|ta|cette|une|le|ton|ce|un)\s(?:fenêtre|terminal|console|navigateur|onglet)\b
+  | \bdevant\s(?:le|ton|ce)\s(?:pc|ordinateur)\b
+  | \b(?:vois|voir|regarde[rs]?|lis|lire|affich\w*|clique[rs]?|ouvre|ouvrir)\s(?:\S+\s){0,4}?
+        sur\s(?:le|ton|ce)\s(?:pc|ordinateur)\b
+  | \bci-(?:dessus|dessous|contre)\b | \b(?:lis|relis|regarde|vois)\splus\shaut\b
+  | \bcapture\sd['’]écran\b
+    """, re.IGNORECASE | re.VERBOSE)
+_STATES = {"travaille": "work", "decision": "wait", "permission": "wait"}
+# Who closed a question that the operator may be reading: said on the phone.
+_CLOSED = {"orchestrateur": "L'Orchestrateur a noté que c'est réglé.",
+           "clic": "Elle a été réglée d'un clic sur le PC.",
+           "retire": "Elle a été retirée de la liste sur le PC.",
+           "pr": "GitHub a donné la réponse.",
+           "doublon": "Elle posait la même question qu'une autre.",
+           "reponse": "Ta réponse a été reçue.", "fait": "C'est noté comme fait."}
 
 
 def _hash(text):
@@ -61,6 +87,82 @@ def seal(item):
                              item["due"] or "", [list(r) for r in refs], item["last_asked"],
                              item.get("said") if item["origin"] == "agent" else ""],
                             ensure_ascii=False))
+
+
+def clean(value, key=""):
+    """The same value with what looks like a secret blanked out, at any depth. The seal and
+    the links are made here, not by an agent."""
+    if isinstance(value, str):
+        return value if key in ("seal", "url") else brain.hide(value)
+    if isinstance(value, dict):
+        return {k: clean(v, k) for k, v in value.items()}
+    return [clean(v) for v in value] if isinstance(value, (list, tuple)) else value
+
+
+def answerable(x):
+    """Can the phone still answer this question? Not once its agent has moved on."""
+    return not x.get("moved") or (x.get("send") or {}).get("state") in _GOING
+
+
+def hidden(x, group):
+    """Why the phone does not show this open card, said on the phone, or "" when it does."""
+    if group == "plus_tard":
+        return "Elle a été remise à plus tard sur le PC."
+    if group == "depassees" or not answerable(x):
+        return "%s est passé à autre chose. Ta réponse n'arriverait plus." % (x.get("to") or "Son agent")
+    if x.get("kind") == "question" and group == "questions" and AT_THE_PC.search(x.get("text") or ""):
+        return "Elle ne se règle que devant le PC."
+    return ""
+
+
+def short(did, label):
+    """A department's name in one word, for a small drawing: the word of its label that its
+    id comes from ("admin" of "Administration" gives "Admin"), else the first one."""
+    words = label.split()
+    for w in words:
+        if tree._key(_bare(w)).startswith(_bare(did)) and len(did) > 2:
+            return w[:len(did)][:1].upper() + w[:len(did)][1:]
+    return words[0] if words else did
+
+
+def _bare(text):
+    flat = unicodedata.normalize("NFD", str(text).casefold())
+    return "".join(c for c in flat if not unicodedata.combining(c))
+
+
+def departments(s):
+    """Each department: its names, and its agents with their state. Titles and states only:
+    no session, no folder, nothing an agent wrote. The first one is the center, with whoever
+    has no department."""
+    known = [d["id"] for d in s["departments"]]
+    center = s["center"] if s["center"] in known else ""
+
+    def person(a, chief=False):
+        state = _STATES.get(a.get("status")) or ("pause" if a.get("note") == "en pause" else "rest")
+        return {"name": a.get("title") or "Agent", "state": state, "chief": chief,
+                "since": int(a.get("since") or 0)}
+    teams = {k: [] for k in ["", *known]}
+    for a in s["agents"]:
+        if not a.get("out"):
+            teams[a["dept"] if a["dept"] in teams else ""].append(a)
+    out = []
+    for d in s["departments"]:
+        lead, team = d["lead"] or {}, teams[d["id"]]
+        if d["id"] == center:
+            continue
+        people = [person(a, a["sid"] == lead.get("sid")) for a in team]
+        if not any(p["chief"] for p in people) and (lead or d["to_create"]):
+            people.append({"name": lead.get("name") or "Chef à créer", "chief": True, "since": 0,
+                           "state": "rest" if lead else "none"})
+        out.append({"id": d["id"], "label": d["label"], "short": short(d["id"], d["label"]),
+                    "agents": sorted(people, key=lambda p: not p["chief"])})
+    boss = dict(s["boss"], title="Orchestrateur")
+    label = next((d["label"] for d in s["departments"] if d["id"] == center), "")
+    lost = teams[""]
+    return [{"id": "", "label": (label + " et sans équipe" if lost else label) or "Sans équipe",
+             "short": short(center, label) if label else "Sans équipe",
+             "agents": [person(boss, True)] * bool(boss.get("here"))
+             + [person(a) for a in teams.get(center if center else None, []) + lost]}] + out
 
 
 def card(x):
@@ -186,26 +288,50 @@ class Phone:
             s, at = self.store.snapshot, self.store.refreshed
         if not s:
             return None
-        items = s["items"]
-        return {"now": int(time.time()), "at": int(at), "pr_at": int(s["pr_at"]),
-                "pr_error": bool(s["pr_error"]),
-                **{k: [card(x) for x in items[k]] for k in _GROUPS},
-                "later": len(items["plus_tard"]),
-                "prs": [pull(p) for p in s["prs"] if not p["wait"]]}
+        items, ids = s["items"], {d["id"] for d in s["departments"]} - {s["center"]}
+        asked = [x for x in items["questions"] if answerable(x)]
+        there = [x for x in asked if AT_THE_PC.search(x["text"])]
+        groups = dict({k: items[k] for k in _GROUPS},
+                      questions=[x for x in asked if x not in there])
+        return clean({
+            "now": int(time.time()), "at": int(at), "pr_at": int(s["pr_at"]),
+            "pr_error": bool(s["pr_error"]),
+            **{k: [dict(card(x), dept=x["dept"] if x["dept"] in ids else "") for x in v]
+               for k, v in groups.items()},
+            "later": len(items["plus_tard"]),
+            "on_pc": len(there) + len(s["asks"]),        # waits, but only the PC can answer
+            "board": bool(s["board"]), "departments": departments(s),
+            "prs": [pull(p) for p in s["prs"] if not p["wait"]]})
 
     def one(self, num):
         """One card as it is now: open, or closed with its answer. None when unknown."""
         with self.store.lock:
             items, at = (self.store.snapshot or {}).get("items") or {}, self.store.refreshed
-        for x in [x for k in (*_GROUPS, "plus_tard", "depassees") for x in items.get(k) or []]:
+        for k, x in [(k, x) for k in (*_GROUPS, "plus_tard", "depassees") for x in items.get(k) or []]:
             if x["num"] == num:
-                return dict(card(x), state="open", said=x.get("said") or "", at=int(at))
+                why = hidden(x, k)
+                if why:                  # not on the phone: only why, never what it asks
+                    return clean({"num": num, "kind": x["kind"], "state": "hidden", "why": why,
+                                  "to": x.get("to") or "", "at": int(at)})
+                return clean(dict(card(x), state="open", said=x.get("said") or "", at=int(at)))
         for x in items.get("decisions") or []:
             if x["num"] == num:
-                return {"num": num, "kind": x["kind"], "text": x["text"], "state": "closed",
-                        "answer": x["answer"], "closed_by": x["closed_by"],
-                        "send": x.get("send"), "at": int(at)}
+                return clean({"num": num, "kind": x["kind"], "text": x["text"],
+                              "state": "closed", "answer": x["answer"],
+                              "closed_by": x["closed_by"], "closed": int(x["closed"] or 0),
+                              "why": _CLOSED.get(x["closed_by"], "Elle est réglée."),
+                              "send": x.get("send"), "at": int(at)})
         return None
+
+    def hidden(self, num):
+        """Why the phone may not answer this card now, or "" when it may."""
+        with self.store.lock:
+            items = (self.store.snapshot or {}).get("items") or {}
+        for k in (*_GROUPS, "plus_tard", "depassees"):
+            for x in items.get(k) or []:
+                if x["num"] == num:
+                    return hidden(x, k)
+        return ""
 
     # -------- answering
     def answer(self, d, token):
@@ -232,6 +358,9 @@ class Phone:
                 return 200, got
             if x and x["origin"] == "agent":
                 x["said"] = self.store.answerable(x, boss)["said"]
+            why = x and x["state"] == "open" and self.hidden(num)
+            if why:                              # not on the phone: its own seal is not enough
+                return 409, {"text": why, "closed": True}
             if not x or x["state"] != "open" or not hmac.compare_digest(
                     seal(x).encode(), str(d.get("seal")).encode("utf-8", "replace")):
                 return 409, {"text": "Cette question a changé depuis l'affichage. Relis la"
@@ -239,8 +368,8 @@ class Phone:
             asked = []
 
             def confirm(message):            # the PC's own question, shown on the phone
-                asked.append(message)
-                return given == message
+                asked.append(brain.hide(message))
+                return given == asked[-1]
             got = self.store.reply(num, x["text"], how, text, confirm)
             if not got["ok"]:
                 if asked and given != asked[0]:

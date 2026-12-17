@@ -3,19 +3,16 @@ package dev.theoffice.brain
 import android.app.AlertDialog
 import android.os.Bundle
 import android.text.InputType
-import android.text.TextUtils
-import android.util.TypedValue
-import android.view.Gravity
-import android.view.View
-import android.widget.LinearLayout
 import java.security.GeneralSecurityException
 import java.security.ProviderException
 import kotlin.concurrent.thread
 
-/** Every card in one list, or the pairing form. */
+/**
+ * Pairing, and forgetting the PC. Everything else is on the widget: this screen only opens from
+ * the app's icon or from the widget of a phone that is not paired.
+ */
 class MainActivity : Screen() {
     private var reading = false
-    private var listed = false
     private var address = ""
     private var code = ""
     private var trouble = ""
@@ -27,105 +24,25 @@ class MainActivity : Screen() {
 
     override fun onResume() {
         super.onResume()
-        if (brain.paired) read() else if (listed) draw()       // removed since: nothing stays on screen
-    }
-
-    private fun read() {
-        if (reading) return
-        reading = true
-        draw()
-        RefreshJob.plan(this)
-        thread {
-            brain.refresh()
-            runOnUiThread { reading = false; if (!isDestroyed) draw() }
-        }
+        if (!reading) draw()
     }
 
     private fun draw() {
         page.removeAllViews()
-        listed = brain.paired
-        if (listed) cards() else pairing()
+        if (brain.paired) paired() else pairing()
     }
 
-    // -------- the list
-    private fun cards() {
-        val now = System.currentTimeMillis() / 1000
-        val b = brain.board()
-        val bad = brain.problem
-        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }.into(page)
-        title("Second brain", 24f).into(head, weight = 1f)
-        button(if (reading) "Lecture…" else "Actualiser", R.drawable.button_plain, R.color.ink, ::read)
-            .on(!reading).apply { textSize = 15f; minimumHeight = dp(48) }.into(head, wide = false)
-        val old = if (b != null && now - b.time > 120) ", il y a ${Words.span(now - b.time)}" else ""
-        text(Words.age(b, bad, now) + old, 15f, if (bad.isEmpty()) 400 else 700, if (bad.isEmpty()) R.color.ink2 else R.color.bad).into(page, 6)
-        if (b != null) {
-            if (bad.isNotEmpty()) text(bad, 15f, color = R.color.ink2).into(page, 2)
-            group("Questions", b.questions, "Aucune question n'attend.")
-            if (b.blocks.isNotEmpty()) group("Blocages", b.blocks, "")
-            group("Échéances et rencontres", b.dues, "Aucune échéance.")
-            pulls(b)
-        }
+    private fun paired() {
+        title("Second brain", 24f).into(page)
+        text("Ce téléphone est jumelé. Tout se passe sur le widget : touche-le et maintiens, puis choisis Widgets, Second brain.").into(page, 10)
+        text(brain.problem.ifEmpty { brain.board()?.let { "Dernière lecture du PC : ${Words.at(it.time, System.currentTimeMillis() / 1000)}." } ?: "Pas encore de lecture du PC." }, 15f, color = R.color.ink2).into(page, 10)
+        text(SLEEP, 15f, color = R.color.ink2).into(page, 14)
         button("Oublier le PC sur ce téléphone", R.drawable.button_plain, R.color.ink) {
             AlertDialog.Builder(this).setTitle("Oublier le PC ?")
                 .setMessage("Les fiches et l'accès sont effacés de ce téléphone. Pour le remettre, il faudra un nouveau code. Retire-le aussi dans le widget du PC.")
                 .setNegativeButton("Garder", null)
                 .setPositiveButton("Oublier") { _, _ -> brain.forget(); draw() }.show()
-        }.apply { textSize = 15f }.into(page, 34)
-    }
-
-    private fun group(name: String, cards: List<Card>, none: String) {
-        title("$name (${cards.size})").into(page, 24)
-        if (cards.isEmpty()) text(none, 15f, color = R.color.ink2).into(page, 4)
-        for (c in cards) {
-            val about = listOf("Q${c.num}", c.who, Words.due(c.due), c.send?.title ?: "").filter { it.isNotEmpty() }
-            row(if (c.question) "?" else if (c.kind == "blocage") "!" else "", c.text, about.joinToString(", ")) {
-                startActivity(CardActivity.intent(this, c.num))
-            }
-        }
-    }
-
-    private fun pulls(b: Board) {
-        title("PR ouvertes (${b.pulls.size})").into(page, 24)
-        if (b.prError) text("GitHub n'a pas répondu au PC pour au moins un dépôt.", 15f, 700).into(page, 4)
-        if (b.pulls.isEmpty()) text("Aucune PR ouverte.", 15f, color = R.color.ink2).into(page, 4)
-        for (p in b.pulls) row("", "${p.name} : ${p.title}", p.status) { pull(p) }
-    }
-
-    private fun row(sign: String, what: String, about: String, tap: () -> Unit) {
-        val ripple = TypedValue().also { theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true) }
-        val r = LinearLayout(this).apply {
-            setBackgroundResource(R.drawable.row)
-            setPadding(dp(12), dp(11), dp(12), dp(11))
-            minimumHeight = dp(52)
-            foreground = getDrawable(ripple.resourceId)
-            setOnClickListener { tap() }
-        }.into(page, 8)
-        if (sign.isNotEmpty()) {
-            val leaf = text(sign, 16f, 800, R.color.sheet).apply {
-                gravity = Gravity.CENTER
-                setBackgroundResource(R.drawable.leaf_hot)
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            r.addView(leaf, LinearLayout.LayoutParams(dp(27), dp(27)).apply { marginEnd = dp(11) })
-        }
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.into(r, weight = 1f)
-        text(what, 16f, 600).apply { maxLines = 4; ellipsize = TextUtils.TruncateAt.END }.into(col)
-        text(about, 14f, color = R.color.ink2).into(col, 3)
-    }
-
-    private fun pull(p: Pull) {
-        val s = buildString {
-            append(p.status)
-            if (p.opened.isNotEmpty()) append(", ouverte le ").append(Words.due(p.opened))
-            append(if (p.verified) "\nSécurité vérifiée." else "\nSécurité non vérifiée.")
-            append("\n\nCe qu'elle fait\n").append(p.what.ifEmpty { "La description est vide." })
-            if (p.why.isNotEmpty()) append("\n\nCe qu'elle règle\n").append(p.why)
-            if (p.tested.isNotEmpty()) append("\n\nLa description dit avoir testé\n").append(p.tested)
-            append("\n\nUne PR ne se fusionne pas depuis cette application.")
-        }
-        AlertDialog.Builder(this).setTitle("${p.name} : ${p.title}").setMessage(s)
-            .setNegativeButton("Fermer", null)
-            .setPositiveButton("Voir sur GitHub") { _, _ -> browse(p.link) }.show()
+        }.apply { textSize = 15f }.into(page, 28)
     }
 
     // -------- pairing
@@ -142,6 +59,7 @@ class MainActivity : Screen() {
             pair()
         }.on(!reading).into(page, 18)
         text("Tailscale doit être allumé sur ce téléphone. Ton empreinte, ton visage ou ton code de verrouillage sera demandé avant chaque réponse.", 15f, color = R.color.ink2).into(page, 14)
+        text(SLEEP, 15f, color = R.color.ink2).into(page, 10)
     }
 
     private fun no(why: String) {
@@ -172,6 +90,7 @@ class MainActivity : Screen() {
     }
 
     private companion object {
+        const val SLEEP = "Sur un Samsung, mets Second brain dans « Applications jamais en veille » (Paramètres, Batterie, Limites d'utilisation en arrière-plan). Sinon le widget peut rester gris jusqu'au premier toucher."
         const val NO_LOCK = "Mets d'abord un verrouillage d'écran sur ce téléphone (code, empreinte ou visage)."
     }
 }

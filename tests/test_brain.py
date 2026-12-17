@@ -136,6 +136,86 @@ class Questions(Base):
                                             NAMES), [1])
             self.assertEqual(self.open(c), [2])      # it also asks for something else
 
+    def test_why_a_question_is_asked(self):
+        end = "\n\nÉTAT : QUESTION : On publie ?"
+        for said, want in (
+                ("J'ai tout relu.\n\nLa page est prête. Si oui, elle part ce soir.",
+                 "La page est prête. Si oui, elle part ce soir."),
+                ("Deux choix :\n- le **bleu**\n- le vert", "Deux choix :\nle bleu\nle vert"),
+                ("La page est prête.\n\nOn publie ?", "La page est prête."),
+                ("La page est prête.\n\nRÉPONDU : Q3 | oui", "La page est prête."),
+                ("Voici le texte :\n```\nx = 1\n```", None),   # what it announces is not kept
+                ("Le jeton est ghp_abcdefghijklmnop1234.", None),
+                ("On publie ?", None), ("", None)):
+            self.assertEqual(brain.context(said + end, "On publie ?"), want, said)
+        self.assertIsNone(brain.context("Une phrase.\n\nSans la ligne.", "On publie ?"))
+        self.assertIsNone(brain.context(None, "On publie ?"))
+        long = brain.context(" ".join("Phrase numéro %d." % i for i in range(60)) + end, "On ?")
+        self.assertTrue(long.startswith("… Phrase numéro ") and long.endswith("numéro 59."))
+        self.assertLessEqual(len(long), brain.CONTEXT_MAX)
+        self.assertIsNone(brain.context("mot " * 400 + end, "On publie ?"))   # no whole sentence
+
+    def test_the_context_follows_the_question(self):
+        def ask(why, at):
+            with brain.connect(self.db) as c:
+                n = brain.agent_question(c, "On publie ?", why + "\n\nÉTAT : QUESTION : On publie ?",
+                                         "s", "Essai", None, {}, at)
+                return n, c.execute("SELECT detail FROM brain_items WHERE num=?", (n,)).fetchone()[0]
+        num, why = ask("La page est prête.", 10)
+        self.assertEqual(why, "La page est prête.")
+        self.assertEqual(ask("Le menu est corrigé.", 20), (num, "Le menu est corrigé."))
+        with brain.connect(self.db) as c:                       # noted before contexts were kept
+            c.execute("UPDATE brain_items SET detail=NULL")
+        self.assertEqual(ask("Le menu est corrigé.", 20), (num, "Le menu est corrigé."))
+
+    def test_private_addresses_do_not_leave(self):
+        for text, want in (("écris à jean.dupont@exemple.com", "écris à [masqué]"),
+                           ("IP 100.64.12.7 du PC", "IP [masqué] du PC"),
+                           ("sur 192.168.1.20:8795 ici", "sur [masqué] ici"),
+                           ("pc.tail1234.ts.net:8445 ok", "[masqué] ok"),
+                           ("voir C:/Users/bob/Documents/x.md", "voir [masqué]"),
+                           ("voir C:\\Users\\bob\\notes.txt", "voir [masqué]"),
+                           ("voir /home/bob/.ssh/id", "voir [masqué]"),
+                           ("https://PC-BOB.TAIL1234.TS.NET:443/v1", "https://[masqué]/v1"),
+                           ("voir c:\\users\\bob\\x", "voir [masqué]"),
+                           ("voir C:/USERS/bob/projet", "voir [masqué]"),
+                           ("voir ~/Documents/x", "voir [masqué]"),
+                           ("voir %USERPROFILE%\\Documents ok", "voir [masqué] ok"),
+                           ("voir %userprofile%/x", "voir [masqué]"),
+                           ("voir \\\\PC-BOB\\partage\\x.txt", "voir [masqué]"),
+                           ("IP fd7a:115c:a1e0::1234:abcd ici", "IP [masqué] ici"),
+                           ("lien fe80::1c2b:3d4e%eth0 ici", "lien [masqué] ici"),
+                           ("IP 2001:0db8:0000:0000:0000:ff00:0042:8329 ici", "IP [masqué] ici"),
+                           ("sur [fd7a:115c:a1e0::5]:8445", "sur [[masqué]]:8445"),
+                           ("ssh bob@PC-BOB ici", "ssh [masqué] ici"),
+                           ("voir C:%5CUsers%5Cbob%5Cx", "voir [masqué]"),
+                           ("voir C:/Documents and Settings/bob/x", "voir [masqué]")):
+            self.assertEqual(brain.hide(text), want)
+        # an address in an agent's paragraph does not reach the phone as the context
+        why = brain.context("Le site est prêt, écris à jean.dupont@exemple.com si besoin.\n\n"
+                            "ÉTAT : QUESTION : On publie ?", "On publie ?")
+        self.assertNotIn("@", why or "")
+
+    def test_words_that_only_look_like_keys(self):
+        for text in ("lancer le re-déploiement", "le re-référencement du site", "version 2.0 du site",
+                     "Remis le 2026-12-18 14:30", "environ ~20 minutes", "à 50 % fait",
+                     "voir https://exemple.com/a/b", "à 14:30:45 pile", "le ratio 3:2",
+                     "std::vector", "ébauche:: fin"):
+            self.assertEqual(brain.hide(text), text)
+        self.assertEqual(brain.hide("clé re_AbCdEf123456789 fin"), "clé [masqué] fin")
+
+    def test_what_looks_like_a_secret(self):
+        for secret in ("ghp_abcdefghijklmnop1234", "sk-ant-api03-abcdefghijk", "AKIAABCDEFGHIJKLMNOP",
+                       "aB3dE5gH7jK9mN1pQ3rS", "0123456789abcdef" * 2, "4111 1111 1111 1111"):
+            self.assertEqual(brain.hide("Avec %s, ça va ?" % secret), "Avec [masqué], ça va ?")
+        for text, want in (("mot de passe : soleil!", "mot de passe : [masqué]"),
+                           ("le code est 4512 ici", "le code est [masqué] ici"),
+                           ("https://moi:p4ss@x.exemple/a", "https://[masqué]@x.exemple/a")):
+            self.assertEqual(brain.hide(text), want)
+        for text in ("Le code postal change ?", "site #214 et marketing #40", "ma clé est prête",
+                     "Remis le 2026-12-18 14:30", "docs/PORTFOLIO-offre4-distributeurs.md"):
+            self.assertEqual(brain.hide(text), text)
+
     def test_scan_reads_each_answer_once(self):
         path = os.path.join(self.dir, "s.jsonl")
         with open(path, "w", encoding="utf-8") as f:

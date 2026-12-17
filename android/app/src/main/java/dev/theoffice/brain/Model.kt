@@ -1,6 +1,7 @@
 package dev.theoffice.brain
 
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.TimeZone
@@ -29,15 +30,16 @@ data class Card(
     val num: Int, val kind: String, val text: String, val detail: String, val due: String,
     val to: String, val who: String, val yesNo: Boolean, val moved: Boolean,
     val twins: Int, val refs: List<Ref>, val seal: String, val send: Send?,
-    val closed: Boolean, val answer: String, val said: String,
+    val closed: Boolean, val answer: String, val dept: String, val created: Long,
+    val why: String, val closedAt: Long,
 ) {
     val question get() = kind == "question"
-    val name get() = when (kind) {
-        "question" -> "Question"
-        "blocage" -> "Blocage"
-        "rencontre" -> "Rencontre"
-        else -> "Échéance"
-    }
+
+    /** Closed, or open on the PC but not on the phone (put off, left behind, only for the PC): [why] says which. */
+    val shut get() = closed || why.isNotEmpty()
+
+    /** The answers this card takes from a phone. A question that is open has only words. */
+    val ways get() = if (!question) listOf("fait") else if (yesNo) listOf("oui", "non", "texte") else listOf("texte")
 
     companion object {
         fun of(d: JSONObject) = Card(
@@ -47,7 +49,8 @@ data class Card(
             d.optJSONArray("prs").all().map { Ref(it.text("repo"), it.optInt("number"), it.text("state")) },
             d.text("seal"),
             d.optJSONObject("send")?.let { Send(it.text("state"), it.text("note"), it.text("say"), it.text("to")) },
-            d.text("state") == "closed", d.text("answer"), d.text("said"))
+            d.text("state") == "closed", d.text("answer"), d.text("dept"), d.optDouble("created", 0.0).toLong(),
+            d.text("why"), d.optLong("closed"))
     }
 }
 
@@ -62,7 +65,7 @@ data class Pull(
     val link get() = link(repo, number)
 
     val status get() = listOfNotNull(
-        when (ci) { "ok" -> "CI réussie"; "ko" -> "CI échouée"; "run" -> "CI en cours"; else -> "aucune CI" },
+        when (ci) { "ok" -> "Tests réussis"; "ko" -> "Tests échoués"; "run" -> "Tests en cours"; else -> "Aucun test" },
         "brouillon".takeIf { draft }, "en conflit".takeIf { conflict }).joinToString(", ")
 
     companion object {
@@ -78,13 +81,32 @@ data class Pull(
     }
 }
 
+/** work, wait, pause, rest, or none for a role nobody holds yet. */
+data class Agent(val name: String, val state: String, val chief: Boolean, val since: Long) {
+    val says get() = when (state) {
+        "work" -> "Travaille"
+        "wait" -> "T'attend"
+        "pause" -> "En pause"
+        "none" -> "Rôle jamais créé"
+        else -> "Au repos"
+    }
+}
+
+data class Dept(val id: String, val label: String, val short: String, val agents: List<Agent>) {
+    val busy get() = agents.count { it.state == "work" }
+}
+
 /** Every card, as the PC knew it. [time] is in this phone's own clock. */
 data class Board(
     val time: Long, val late: Boolean, val questions: List<Card>, val blocks: List<Card>,
     val dues: List<Card>, val pulls: List<Pull>, val prError: Boolean,
+    val depts: List<Dept>, val known: Boolean, val onPc: Int, val shift: Long,
 ) {
-    /** The PC's own order: asked again first, then the newest. Blockers come after. */
-    val first get() = (questions + blocks).take(3)
+    /** What waits for an answer from here, the oldest first. One on its way no longer waits. */
+    val waiting get() = (questions + blocks).filter { it.send?.going != true }.sortedWith(compareBy({ it.created }, { it.num }))
+    val cards get() = questions + blocks + dues
+    val center get() = depts.firstOrNull { it.id.isEmpty() } ?: Dept("", "Entreprise", "Entreprise", emptyList())
+    val around get() = depts.filter { it.id.isNotEmpty() }
 
     companion object {
         fun of(d: JSONObject, got: Long): Board {
@@ -93,7 +115,78 @@ data class Board(
                 d.optJSONArray("questions").all().map(Card::of),
                 d.optJSONArray("blocages").all().map(Card::of),
                 d.optJSONArray("echeances").all().map(Card::of),
-                d.optJSONArray("prs").all().map(Pull::of), d.optBoolean("pr_error"))
+                d.optJSONArray("prs").all().map(Pull::of), d.optBoolean("pr_error"),
+                d.optJSONArray("departments").all().map { x ->
+                    Dept(x.text("id"), x.text("label"), x.text("short"), x.optJSONArray("agents").all().map {
+                        Agent(it.text("name"), it.text("state"), it.optBoolean("chief"), it.optLong("since"))
+                    })
+                }, d.optBoolean("board", true), d.optInt("on_pc"), got - d.optLong("now", got))
+        }
+    }
+}
+
+/**
+ * What became of an answer given here. [state]: "sent" until the agent's conversation shows it,
+ * "got" after, "unsure" when the PC did not say whether it took it.
+ */
+data class Given(val num: Int, val say: String, val text: String, val dept: String, val who: String,
+                 val kind: String, val created: Long, val state: String, val at: Long) {
+    val title get() = when (state) { "got" -> "Reçu"; "unsure" -> "Pas confirmé"; else -> "Envoyé" }
+
+    fun json(): JSONObject = JSONObject().put("num", num).put("say", say).put("text", text).put("dept", dept)
+        .put("who", who).put("kind", kind).put("created", created).put("state", state).put("at", at)
+
+    companion object {
+        fun of(d: JSONObject) = Given(d.optInt("num"), d.text("say"), d.text("text"), d.text("dept"), d.text("who"),
+            d.text("kind"), d.optLong("created"), d.text("state"), d.optLong("at"))
+
+        /**
+         * The state after a reading, or null when there is nothing left to follow: the PC let go
+         * of it (failed, taken back), and the question waits again. [card] is null when unread.
+         */
+        fun next(g: Given, card: Card?): Given? = when {
+            g.state == "got" || card == null -> g
+            card.closed -> g.copy(state = "got")
+            card.send?.going == true -> g.copy(state = "sent")
+            else -> null
+        }
+    }
+}
+
+/** A question that closed while it was open on the widget. */
+data class Shut(val num: Int, val text: String, val why: String, val at: Long) {
+    fun json(): JSONObject = JSONObject().put("num", num).put("text", text).put("why", why).put("at", at)
+
+    companion object {
+        fun of(d: JSONObject) = Shut(d.optInt("num"), d.text("text"), d.text("why"), d.optLong("at"))
+    }
+}
+
+/** Where one widget is: its view, what is open over it, and the chosen question or department. */
+data class Look(val view: String = "moi", val open: List<String> = emptyList(), val q: Int = 0, val d: String? = null) {
+    fun go(k: String): Look = when {
+        k == "moi" || k == "ent" -> copy(view = k, open = emptyList())
+        k == "back" -> copy(open = open.dropLast(1))
+        k == "home" -> copy(open = emptyList())
+        k == "read" -> this
+        k == "next" -> copy(view = "moi", open = emptyList(), q = 0)
+        k.startsWith("sel:") -> copy(q = k.drop(4).toIntOrNull() ?: 0, open = emptyList())
+        k.startsWith("dsel:") -> copy(d = k.drop(5), open = emptyList())
+        k.startsWith("dep:") && open.isEmpty() -> copy(d = k.drop(4), open = listOf(k))
+        open.lastOrNull() == k || k.isEmpty() -> this
+        else -> copy(open = open + k)
+    }
+
+    fun json(): JSONObject = JSONObject().put("view", view).put("open", JSONArray(open)).put("q", q).put("d", d)
+
+    companion object {
+        fun of(text: String?): Look = try {
+            val d = JSONObject(text ?: "{}")
+            Look(if (d.optString("view") == "ent") "ent" else "moi",
+                d.optJSONArray("open").let { a -> (0 until (a?.length() ?: 0)).map { a!!.getString(it) } },
+                d.optInt("q"), if (d.isNull("d")) null else d.optString("d"))
+        } catch (e: JSONException) {
+            Look()
         }
     }
 }
@@ -140,19 +233,26 @@ object Words {
         return "${d.toInt()} $name" + if (h.isEmpty()) "" else " à ${h.toInt()} h $min"
     }
 
-    /** How old the data is. [problem] is why the last reading failed, or "". */
-    fun age(board: Board?, problem: String, now: Long, zone: TimeZone = TimeZone.getDefault()): String {
-        if (board == null) return problem.ifEmpty { "Pas encore de données." }
-        val at = at(board.time, now, zone)
-        return when {
-            problem.isNotEmpty() -> "PC injoignable. Données de $at"
-            board.late -> "Le widget du PC ne suit plus. Données de $at"
-            else -> "À jour à $at"
-        }
+    /** "2030-01-31 09:00" as "Jeudi 31 janvier à 9 h 00". */
+    fun day(text: String): String {
+        val m = Regex("(\\d{4})-(\\d\\d)-(\\d\\d)(?: (\\d\\d):(\\d\\d))?").matchEntire(text) ?: return text
+        val (year, month, d, h, min) = m.destructured
+        val name = long.getOrNull(month.toInt() - 1) ?: return text
+        val at = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { clear(); set(year.toInt(), month.toInt() - 1, d.toInt()) }
+        return "${week[at.get(Calendar.DAY_OF_WEEK) - 1]} ${d.toInt()} $name" + if (h.isEmpty()) "" else " à ${h.toInt()} h $min"
     }
 
-    fun rest(b: Board): String = listOfNotNull(
-        count(b.blocks.size, "blocage").takeIf { b.blocks.isNotEmpty() },
-        count(b.dues.size, "échéance"),
-        "${b.pulls.size} PR").joinToString(", ")
+    private val week = listOf("Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi")
+    private val long = listOf("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre",
+        "octobre", "novembre", "décembre")
+
+    /** When the PC was last read: "lu à 21 h 40", and the day when it is another one. */
+    fun read(time: Long, now: Long, long: Boolean, zone: TimeZone = TimeZone.getDefault()): String {
+        val at = at(time, now, zone)
+        return "lu " + if (" à " in at) (if (long) "le $at" else "le ${at.substringBefore(" à ")}") else "à $at"
+    }
+
+    /** French spacing: a line never starts with a sign, nor splits an hour. */
+    fun nb(s: String): String = s.replace(Regex(" ([?!:;»])"), "\u00a0$1").replace("« ", "«\u00a0")
+        .replace(Regex("(\\d) h (\\d\\d)"), "$1\u00a0h\u00a0$2").replace(Regex("(\\d) h\\b"), "$1\u00a0h")
 }

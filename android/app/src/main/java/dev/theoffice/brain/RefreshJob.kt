@@ -19,7 +19,14 @@ class RefreshJob : JobService() {
     override fun onStartJob(p: JobParameters): Boolean {
         thread {
             try {
-                Brain.of(this).refresh()
+                val brain = Brain.of(this)
+                brain.refresh()
+                // After an answer: until the agent has read it, or for a minute.
+                var n = 0
+                while (p.jobId == SOON && n++ < 8 && brain.given.any { it.state != "got" }) {
+                    Thread.sleep(7000)
+                    brain.refresh()
+                }
             } finally {
                 jobFinished(p, false)
             }
@@ -31,6 +38,7 @@ class RefreshJob : JobService() {
 
     companion object {
         private const val ID = 1
+        private const val SOON = 2
 
         fun plan(context: Context) {
             val jobs = context.getSystemService(JobScheduler::class.java)
@@ -39,21 +47,13 @@ class RefreshJob : JobService() {
                 .setPeriodic(15 * 60_000L).setPersisted(true).build())
         }
 
-        fun cancel(context: Context) = context.getSystemService(JobScheduler::class.java).cancel(ID)
-    }
-}
-
-/** The widget's own refresh button. */
-class RefreshTap : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        val wait = goAsync()
-        BrainWidget.draw(context, reading = true)
-        thread {
-            try {
-                Brain.of(context).refresh()
-            } finally {
-                wait.finish()
-            }
+        /** Reads again in a few seconds, then a few times more while an answer has not arrived. */
+        fun soon(context: Context) {
+            if (!Brain.of(context).paired) return
+            context.getSystemService(JobScheduler::class.java).schedule(JobInfo.Builder(SOON, ComponentName(context, RefreshJob::class.java))
+                .setMinimumLatency(3000).setOverrideDeadline(10_000).build())
         }
+
+        fun cancel(context: Context) = context.getSystemService(JobScheduler::class.java).run { cancel(ID); cancel(SOON) }
     }
 }
