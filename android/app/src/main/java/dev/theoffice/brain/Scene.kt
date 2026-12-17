@@ -538,7 +538,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
         }
         block("dep:${d.id}", if (!f.known) "État inconnu" else "${d.busy} au travail" + if (big) " sur ${d.agents.size}" else "",
             Say(name, pen.fit(name, gw - 4, if (big) 22f else 18f, 14f, 700), 1), Say(who, 15f, if (pen.fs > 1.1f && big) 1 else 2),
-            if (q != null) (if (big) listOf("q:${q.num}" to "Lire la question", "dep:${d.id}" to "L'équipe") else listOf("q:${q.num}" to "La question"))
+            if (q != null) (if (big) listOf("dq:${d.id}:${q.num}" to "Lire la question", "dep:${d.id}" to "L'équipe") else listOf("dq:${d.id}:${q.num}" to "La question"))
             else listOf("dep:${d.id}" to "Voir l'équipe"), said(d))
     }
 
@@ -583,12 +583,13 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
         (r.top + pen.listTall(r.text, w - 36, r.size, if (r.kind == "body") 400 else 700)).toDouble()
     }.toFloat() + 4
 
-    private fun back(): String = when (val l = f.look.open.dropLast(1).lastOrNull()) {
-        null -> if (me) "L'arbre" else "Le cerveau"
-        "prs" -> "Les PR"
-        "ech" -> "Échéances"
-        "att" -> "Ce qui t'attend"
-        else -> if (l.startsWith("dep:")) f.name(l.drop(4)).short else "Retour"
+    /** Where Retour leads; [to] words it as a button, "Revenir au cerveau". */
+    private fun back(to: Boolean = false): String = when (val l = f.look.open.dropLast(1).lastOrNull()) {
+        null -> if (me) (if (to) "Revenir à l'arbre" else "L'arbre") else if (to) "Revenir au cerveau" else "Le cerveau"
+        "prs" -> if (to) "Revenir aux PR" else "Les PR"
+        "ech" -> if (to) "Revenir aux échéances" else "Échéances"
+        "att" -> if (to) "Revenir à ce qui t'attend" else "Ce qui t'attend"
+        else -> if (l.startsWith("dep:")) (if (to) "Revenir à " else "") + f.name(l.drop(4)).short else "Retour"
     }
 
     private fun endTree(x: Fruit) {
@@ -695,7 +696,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
             return rise({ endTree(Fruit(num, "?", "", 0, "done")) }, back(), listOf(Row("who", g.who, size = 14f),
                 Row("title", "${g.title} : ${g.say}", size = if (big) 22f else 16f, top = 4f), Row("body", g.text, size = small, top = 8f),
                 Row("body", more, size = small, top = 8f)),
-                listOf(if (n > 0) "next" to "Suivante, il en reste $n" else "moi" to "Revenir à l'arbre"))
+                listOf(if (!me) "back" to back(true) else if (n > 0) "next" to "Suivante, il en reste $n" else "moi" to "Revenir à l'arbre"))
         }
         if (c == null || c.send?.going == true || c.moved) {
             val s = f.shut?.takeIf { it.num == num }
@@ -703,7 +704,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
             val why = sent?.let { "${it.title} : « ${it.say} »." } ?: s?.let { it.why + if (it.at > 0) " C'était ${hour(it.at)}." else "" }
                 ?: if (f.old) "Elle n'est plus dans la dernière lecture." else "Elle n'attend plus ta réponse."
             return rise(::endLeaf, back(), listOf(Row("title", if (sent != null) "Déjà répondu" else "Question fermée", size = if (big) 26f else 18f)) +
-                listOf(c?.text ?: s?.text ?: "", why).filter { it.isNotEmpty() }.map { Row("body", it, top = 8f) }, listOf("moi" to "Revenir à l'arbre"))
+                listOf(c?.text ?: s?.text ?: "", why).filter { it.isNotEmpty() }.map { Row("body", it, top = 8f) }, listOf(if (me) "moi" to "Revenir à l'arbre" else "back" to back(true)))
         }
         val why = c.detail.ifEmpty { if (c.question) "$NO_WHY Touche Écrire pour en demander une." else NO_WHY }
         val place = h - (if (big) 72 + 76 else 58 + 63) - if (f.old) 24 else 0

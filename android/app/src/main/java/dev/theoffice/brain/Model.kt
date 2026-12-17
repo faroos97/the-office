@@ -173,9 +173,20 @@ data class Look(val view: String = "moi", val open: List<String> = emptyList(), 
         k.startsWith("sel:") -> copy(q = k.drop(4).toIntOrNull() ?: 0, open = emptyList())
         k.startsWith("dsel:") -> copy(d = k.drop(5), open = emptyList())
         k.startsWith("dep:") && open.isEmpty() -> copy(d = k.drop(4), open = listOf(k))
+        // "dq:<department>:<num>", a question read from the department the brain shows:
+        // it opens over that department's page, so Retour leads there.
+        k.startsWith("dq:") -> ("q:" + k.substringAfterLast(':')).let { q ->
+            val id = k.drop(3).substringBeforeLast(':')
+            if (open.isEmpty()) copy(d = id, open = listOf("dep:$id", q)) else go(q)
+        }
         open.lastOrNull() == k || k.isEmpty() -> this
         else -> copy(open = open + k)
     }
+
+    /** Where the widget is once question [num] is answered: on the brain, still where the answer left
+     *  from, under the department it came from; anywhere else, on the tree with that question chosen. */
+    fun answered(num: Int): Look =
+        if (view == "ent" && open.lastOrNull() == "q:$num") this else copy(view = "moi", open = emptyList(), q = num)
 
     fun json(): JSONObject = JSONObject().put("view", view).put("open", JSONArray(open)).put("q", q).put("d", d)
 

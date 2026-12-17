@@ -248,7 +248,7 @@ class Tap : BroadcastReceiver() {
                 brain.look(id, brain.look(id).go(go))
                 BrainWidget.draw(context, reading = go == "read", moved = true)
                 val old = System.currentTimeMillis() / 1000 - (brain.board()?.time ?: 0)
-                if (brain.paired && (go == "read" || go.startsWith("q:") || old > 60)) brain.refresh()
+                if (brain.paired && (go == "read" || go.startsWith("q:") || go.startsWith("dq:") || old > 60)) brain.refresh()
             } finally {
                 wait.finish()
             }

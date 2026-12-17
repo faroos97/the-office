@@ -263,7 +263,7 @@ class AnswerActivity : Activity() {
         brain.given(num, Given(num, a.say, c.text, c.dept, c.who.ifEmpty { c.to }, c.kind, c.created, state, now))
         brain.draft(num, "")
         field = null
-        brain.look(widget, brain.look(widget).copy(view = "moi", open = emptyList(), q = num))
+        brain.look(widget, brain.look(widget).answered(num))
         BrainWidget.draw(this)
         RefreshJob.soon(this)
         finish()
