@@ -154,15 +154,73 @@ def prompt_box(lines, x, y):
             at == 0 and x <= 2)
 
 
+# The line under the prompt that names the main conversation while another one is shown.
+_NOT_MAIN = re.compile(r"\s*[❯>]?\s*(?:[(\[] [)\]]|[○◯⚪☐])\s+main(?!\S)")
+
+
+# The main conversation in the list under the prompt, whichever one is shown.
+_MAIN = re.compile(r"\s*[❯>]?\s*(?:[●◉⏺]|[(\[][^)\]][)\]]|[○◯⚪☐])\s+main(?!\S)")
+_AT = re.compile("[❯>] ")                   # a plain space, unlike the prompt
+
+
+def in_list(lines, x, y):
+    """Is the cursor in the list of conversations under the prompt? It stays there after
+    one is chosen, and the prompt cannot be read until it comes back."""
+    if x or not 0 <= y < len(lines) or not _AT.match(lines[y]):
+        return False
+    rule = y
+    while rule >= 0 and not _RULE.search(lines[rule]):
+        rule -= 1
+    return prompt_box(lines, 0, rule - 1) is not None \
+        and any(_MAIN.match(ln) for ln in lines[rule + 1:])
+
+
+def elsewhere(lines, x, y):
+    """Does the window show the conversation of one of the session's own agents? Its prompt
+    looks the same, but what is typed there goes to that agent."""
+    if in_list(lines, x, y):
+        while not _RULE.search(lines[y]):
+            y -= 1
+        return any(_NOT_MAIN.match(ln) for ln in lines[y + 1:])
+    box = prompt_box(lines, x, y)
+    return bool(box) and (box[2] and box[1].startswith("Message@")
+                          or any(_NOT_MAIN.match(ln) for ln in lines[y + 1:]))
+
+
+def _name(lines, x, y):
+    """What is written in the rule above the prompt: the conversation that is shown."""
+    while y >= 0 and not _RULE.search(lines[y]):
+        y -= 1
+    return lines[y].strip("─ ") if y >= 0 else ""
+
+
 def type_into(con, message, still_good, pause=time.sleep):
     """Type `message` at the prompt of an open console and press Enter. Returns "sent", or
-    why not: "busy" (no prompt on the screen), "draft" (the operator is writing there),
+    why not: "busy" (no prompt on the screen), "elsewhere" (it shows one of the session's
+    agents), "draft" (the operator is writing there),
     "changed" (`still_good` said no), "mixed" (something else was typed at the same moment:
     both texts stay there, not sent) or "stuck" (the text may be in the window, not sent)."""
     want = _bare(message)
+    seen = con.read()
+    if in_list(*seen):
+        if elsewhere(*seen):
+            return "elsewhere"
+        if not still_good():
+            return "changed"
+        seen = con.read()                  # nothing between this look and the key
+        if not in_list(*seen):
+            return "busy"                  # it moved, or a permission opened: no key
+        if elsewhere(*seen):
+            return "elsewhere"
+        con.write("\x1b", 27)              # back to the prompt, whose text does not change
+        pause(0.3)
     box = _steady(con, pause)
-    if not box:
+    seen = _readable(con, pause)
+    if not box or not seen:
         return "busy"
+    if elsewhere(*seen):
+        return "elsewhere"
+    name = _name(*seen)
     there = box[0] == want and not box[1]  # this very answer, left by an earlier try
     if not box[2] and not there:
         return "draft"
@@ -194,11 +252,15 @@ def type_into(con, message, still_good, pause=time.sleep):
         return undo("draft")
     if not still_good():
         return undo("changed")
-    last = _steady(con, pause)
-    if not last:
+    _steady(con, pause)
+    seen = _readable(con, pause)           # one reading for every check, just before Enter
+    if not seen:
         return "stuck"
+    last = prompt_box(*seen)
     if last[0] != want or last[1]:
         return "mixed"                     # the operator typed just now: leave it all
+    if elsewhere(*seen) or _name(*seen) != name:
+        return undo("elsewhere")
     con.write("\r", 13)
     return "sent" if _left(con, want, pause) else "stuck"
 
@@ -214,6 +276,16 @@ def _steady(con, pause):
             break
         old = got
     return got
+
+
+def _readable(con, pause):
+    """The whole screen, once its prompt can be read; None when it never can."""
+    for _ in range(20):
+        seen = con.read()
+        if prompt_box(*seen):
+            return seen
+        pause(0.05)
+    return None
 
 
 def _left(con, want, pause):

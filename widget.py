@@ -904,6 +904,8 @@ class Store:
             s.update(state="waiting", note={
                 "draft": "Il y a du texte non envoyé dans la fenêtre. Il reste intact. Envoie-le ou"
                          " efface-le, et ta réponse partira.",
+                "elsewhere": "Sa fenêtre montre un de ses agents, pas sa conversation. Ouvre-la et"
+                             " choisis « main » en bas : ta réponse partira ensuite.",
                 "busy": "Je ne reconnais pas l'invite dans sa fenêtre, donc je n'y écris rien."
                         " Ouvre la conversation pour regarder."}.get(got, "Nouvelle vérification."))
             self._unnote(s["num"])
@@ -1106,17 +1108,29 @@ class _Monitor(ctypes.Structure):
                 ("flags", wintypes.DWORD)]
 
 
-def work_area(corner=None):
-    """The usable part of the screen nearest to a bottom right corner, else of the main one."""
+def _monitor(corner=None):
     at = wintypes.POINT(corner[0] - 1, corner[1] - 1) if corner else wintypes.POINT(0, 0)
     m = _Monitor(ctypes.sizeof(_Monitor))
     _u.GetMonitorInfoW(_u.MonitorFromPoint(at, 2 if corner else 1), ctypes.byref(m))
-    return m.work.left, m.work.top, m.work.right, m.work.bottom
+    return m
+
+
+def work_area(corner=None):
+    """The usable part of the screen nearest to a bottom right corner, else of the main one."""
+    r = _monitor(corner).work
+    return r.left, r.top, r.right, r.bottom
+
+
+def screen_size():
+    """The whole main screen, the same with or without its taskbar."""
+    r = _monitor().all
+    return r.right - r.left, r.bottom - r.top
 
 
 FORMATS = ("fold", "compact", "bar", "wide")
 SIZES = {"fold": (344, 44), "compact": (344, 460), "bar": (430, 0),
          "moi": (1610, 846), "ent": (1780, 846)}
+NARROW = 1000                # a screen under this width gets the large format in one column
 
 
 def geometry(fmt, view, corner, area, scale=1.0):
@@ -1126,6 +1140,8 @@ def geometry(fmt, view, corner, area, scale=1.0):
     w, h = (int(v * scale) for v in SIZES[view if fmt == "wide" else fmt])
     if fmt == "bar":                     # the whole height: only its side can change
         return max(left, min(corner[0] if corner else right, right) - w), top, w, bottom - top
+    if fmt == "wide" and right - left - 16 < NARROW * scale:
+        h = bottom - top                 # one column: all the height helps
     w, h = min(w, right - left - 16), min(h, bottom - top - 16)
     x, y = (corner[0] - w, corner[1] - h) if corner else (right - 20 - w, bottom - 16 - h)
     return max(left + 8, min(x, right - 8 - w)), max(top + 8, min(y, bottom - 8 - h)), w, h
@@ -1136,8 +1152,9 @@ class Pane:
 
     def __init__(self, app, key, view):
         self.app, self.key, self.view, self.fmt = app, key, view, "compact"
-        self.window, self.placed = None, None
+        self.window, self.placed, self.screen, self.dpi = None, None, None, 0
         self.corners = {}                # the side bar has its own place
+        self.held = False                # the operator has taken the top bar
 
     @property
     def hwnd(self):
@@ -1149,32 +1166,56 @@ class Pane:
         return r.left, r.top, r.right - r.left, r.bottom - r.top
 
     def _dragged(self):
-        """Note where the operator left the window. True when it has moved."""
-        if not self.placed or _u.IsIconic(self.hwnd):
+        """Note where the operator left the window. True when it has moved. Only the top bar
+        moves it: Windows also does, when a screen comes or goes, and that is no choice."""
+        held, self.held = self.held, False
+        if not held or not self.placed or _u.IsIconic(self.hwnd) or self._other_screen():
             return False
         now = self.rect()
         if now[:2] == self.placed[:2]:
             return False
         self.placed = now
-        self.corners["bar" if self.fmt == "bar" else "free"] = now[0] + now[2], now[1] + now[3]
+        self.corners[self._where()] = now[0] + now[2], now[1] + now[3]
         return True
+
+    def _where(self):
+        """The name of the place: a small remote screen has its own, beside the usual one."""
+        return "%s@%dx%d" % (("bar" if self.fmt == "bar" else "free",) + screen_size())
+
+    def _corner(self):
+        name = self._where()
+        return self.corners.get(name) or self.corners.get(name.partition("@")[0])
+
+    def _other_screen(self):
+        """Has the screen itself changed, as when a remote desktop opens? Windows then moves
+        the window: that is not a drag, and the operator's own place is kept for later."""
+        return bool(self.screen) and (work_area(self._corner()), work_area()) != self.screen
 
     def settle(self):
         """After a drag: keep the place, and bring back what hangs out of the screen."""
         if _u.GetAsyncKeyState(1) < 0 or _u.GetAsyncKeyState(2) < 0:
             return                       # still in the operator's hand
+        if not self.placed or _u.IsIconic(self.hwnd):
+            return
         if self._dragged():
             self.place(self.fmt)
             log("moved to %d, %d" % self.placed[:2])
+        elif self._other_screen() or self.rect() != self.placed \
+                or _u.GetDpiForWindow(self.hwnd) != self.dpi:
+            self.place(self.fmt)         # moved by Windows: back to the operator's place
 
     def place(self, fmt):
         self._dragged()
         self.fmt = fmt
-        corner = self.corners.get("bar" if fmt == "bar" else "free")
-        scale = _u.GetDpiForWindow(self.hwnd) / 96 or 1
-        x, y, w, h = geometry(fmt, self.view, corner, work_area(corner), scale)
+        corner = self._corner()
+        self.screen = work_area(corner), work_area()
         front = wintypes.HWND(-1 if self.app.pinned(fmt) else -2)
-        _u.SetWindowPos(self.hwnd, front, x, y, w, h, 0x50)      # shown, focus left alone
+        for _ in range(2):               # the other monitor may have another scale
+            self.dpi = _u.GetDpiForWindow(self.hwnd)
+            x, y, w, h = geometry(fmt, self.view, corner, self.screen[0], self.dpi / 96 or 1)
+            _u.SetWindowPos(self.hwnd, front, x, y, w, h, 0x50)  # shown, focus left alone
+            if _u.GetDpiForWindow(self.hwnd) == self.dpi:
+                break
         self.placed = self.rect()
         self.app.save_places()
 
@@ -1213,7 +1254,11 @@ class Bridge:
             self._pane.place(fmt)
         return self.hello()
 
+    def grab(self):
+        self._pane.held = True
+
     def moved(self):
+        self._pane.held = True
         self._pane.settle()
 
     def pin(self, on):

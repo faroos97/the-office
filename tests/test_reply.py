@@ -24,15 +24,15 @@ class Screen:
         self.sign = sign
         self.text, self.at = text, len(text) if at is None else at
         self.ghost, self.shown, self.sent, self.keys = ghost, shown, [], []
-        self.on_paste = lambda: None
+        self.on_paste, self.foot, self.name = lambda: None, [], ""
 
     def read(self):
         if not self.shown:
             return ["Do you want to proceed?", " ❯ 1. Yes", "   2. No", "esc to cancel"], 1, 1
         row = self.text or self.ghost
         rows = [row[i:i + WIDTH] for i in range(0, len(row), WIDTH)] or [""]
-        lines = ["● answer", RULE] + [(self.sign + "\xa0" if not i else "  ") + r
-                                      for i, r in enumerate(rows)] + [RULE, "  footer"]
+        lines = ["● answer", RULE + self.name] + [(self.sign + "\xa0" if not i else "  ") + r
+                                      for i, r in enumerate(rows)] + [RULE, "  footer"] + self.foot
         y = min(self.at // WIDTH, len(rows) - 1)
         return lines, 2 + self.at - y * WIDTH, 2 + y
 
@@ -79,6 +79,85 @@ class Typing(unittest.TestCase):
 
     def test_a_permission_gets_no_key(self):
         s = Screen(shown=False)
+        self.assertEqual((type_into(s), s.keys), ("busy", []))
+
+    def test_the_window_shows_an_agent_of_the_session(self):
+        """Seen for real: the answer went to a sub-agent whose conversation was on the screen."""
+        under = ["", "  ( ) main", "  ●   general-purpose   1h 16m"]
+        s = Screen(ghost="Message @general-purpose…", at=0)
+        self.assertEqual((type_into(s), s.keys), ("elsewhere", []))
+        for line in ("  ( ) main", "  ○ main", "❯ ◯ main"):
+            s = Screen("un brouillon")
+            s.foot = [line]
+            self.assertEqual((type_into(s), s.keys), ("elsewhere", []), line)
+        s = Screen()                                     # opened while the text was typed
+        s.on_paste = lambda: s.foot.extend(under)
+        self.assertEqual((type_into(s), s.sent, s.text), ("elsewhere", [], ""))
+        s = Screen()                                     # the same, with no list of agents
+        s.name = " the session ─"
+        s.on_paste = lambda: setattr(s, "name", " an agent ─")
+        self.assertEqual((type_into(s), s.sent, s.text), ("elsewhere", [], ""))
+        s = Screen()                                     # and the last look before Enter fails
+        real, n = s.read, []
+
+        def read():
+            n.append(1)
+            return (["", ""], 0, 0) if s.foot and len(n) % 2 else real()
+        s.read, s.on_paste = read, lambda: s.foot.extend(under)
+        self.assertEqual((type_into(s)[:5], s.sent), ("elsew", []))
+        for line in ("  ○ main-worker   3m", "  ● main", "  (●) main", "  ○ general-purpose", "  main"):
+            s = Screen()
+            s.foot = [line]
+            self.assertEqual(type_into(s), "sent", line)
+
+    def in_list(self, screen, rows, at):
+        """The cursor is on row `at` of the list under the prompt, until Escape."""
+        real, write, open_ = screen.read, screen.write, [True]
+
+        def read():
+            lines, x, y = real()
+            lines = lines[:-1] + ["  ↑/↓ to select"] + rows if open_[0] else lines + rows
+            return (lines, 0, len(lines) - len(rows) + at) if open_[0] else (lines, x, y)
+
+        def key(text, vk=0):
+            if text == "\x1b":
+                screen.keys.append(text)
+                open_[0] = False
+            else:
+                self.assertFalse(open_[0], "typed while the list has the keys")
+                write(text, vk)
+        screen.read, screen.write = read, key
+        return screen
+
+    def test_the_cursor_is_still_in_the_list_of_conversations(self):
+        """Seen for real: after a choice in the list the cursor stays there."""
+        agent = ["  ( ) main", "> ●   general-purpose  Sleep"]
+        for rows, at in ((agent, 1), (["> ( ) main", "  ●   general-purpose  Sleep"], 0)):
+            s = self.in_list(Screen(ghost="Message @general-purpose…", at=0), rows, at)
+            self.assertEqual((type_into(s), s.keys), ("elsewhere", []))
+        for rows, at in ((["> ● main", "  ( ) general-purpose  Sleep"], 0),
+                         (["  ● main", "> ( ) general-purpose  Sleep"], 1),
+                         (["❯ ● main", "  ○ general-purpose  Sleep"], 0)):
+            s = self.in_list(Screen(ghost="lance les tests", at=0), rows, at)
+            self.assertEqual((type_into(s), len(s.sent), s.keys[0]), ("sent", 1, "\x1b"))
+            s = self.in_list(Screen("mon brouillon"), rows, at)
+            self.assertEqual((type_into(s), s.keys, s.text), ("draft", ["\x1b"], "mon brouillon"))
+        s = self.in_list(Screen(), ["> ● main"], 0)
+        self.assertEqual((type_into(s, good=lambda: False), s.keys), ("changed", []))
+        s = self.in_list(Screen(), ["> ● main"], 0)      # a permission opens meanwhile
+
+        def asks():
+            s.read = Screen(shown=False).read
+            return True
+        self.assertEqual((type_into(s, good=asks), s.keys), ("busy", []))
+        s = self.in_list(Screen(), ["> ● main"], 0)      # or an agent is chosen
+
+        def chosen():
+            s.read = self.in_list(Screen(), agent, 1).read
+            return True
+        self.assertEqual((type_into(s, good=chosen), s.keys), ("elsewhere", []))
+        self.assertFalse(reply.in_list([RULE, "❯\xa0old", RULE, "❯\xa0", RULE, "  ● main"], 2, 3))
+        s = self.in_list(Screen(), ["> 1. Yes", "  2. No"], 0)      # any other menu
         self.assertEqual((type_into(s), s.keys), ("busy", []))
 
     def test_a_draft_is_left_alone(self):
