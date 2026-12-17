@@ -71,6 +71,47 @@ def log(text):
             f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), text))
 
 
+def files_used():
+    """The page and the modules this program runs, not the rest of The Office."""
+    mine = {os.path.abspath(f) for f in (getattr(m, "__file__", None)
+                                         for m in list(sys.modules.values())) if f}
+    return sorted(f for f in mine if os.path.dirname(f) == HERE) + [PAGE]
+
+
+def files_stamp(files):
+    """(size, time) of each file, None for one that cannot be read."""
+    out = []
+    for p in files:
+        try:
+            st = os.stat(p)
+            out.append((st.st_size, st.st_mtime_ns))
+        except OSError:
+            out.append(None)
+    return out
+
+
+def files_hash(files):
+    h = hashlib.sha256()
+    for p in files:
+        try:
+            with open(p, "rb") as f:
+                h.update(hashlib.sha256(f.read()).digest())
+        except FileNotFoundError:                    # an update can remove a module
+            h.update(b"missing")
+    return h.digest()
+
+
+def version(run=subprocess.run):
+    """{"id", "at"}: the commit this copy is on and its time. Without git, the date of the
+    newest file."""
+    with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+        r = run(["git", "-C", HERE, "log", "-1", "--format=%h %ct"], capture_output=True,
+                text=True, timeout=10, creationflags=_HIDDEN)
+        sha, at = (r.stdout or "").split()
+        return {"id": sha, "at": int(at)}
+    return {"id": "", "at": max((s[1] for s in files_stamp(files_used()) if s), default=0) // 10**9}
+
+
 def transcript_of(sid):
     found = glob.glob(os.path.join(PROJECTS, "*", glob.escape(sid) + ".jsonl")) if sid else []
     return max(found, key=os.path.getmtime) if found else None
@@ -890,6 +931,7 @@ class Pane:
             return                       # still in the operator's hand
         if self._dragged():
             self.place(self.fmt)
+            log("moved to %d, %d" % self.placed[:2])
 
     def place(self, fmt):
         self._dragged()
@@ -921,7 +963,8 @@ class Bridge:
     def hello(self):
         p = self._pane
         return {"view": p.view, "fmt": p.fmt, "split": self._app.split,
-                "pin": self._app.pinned(p.fmt)}
+                "pin": self._app.pinned(p.fmt), "version": self._app.version,
+                "old": self._app.old()}
 
     def state(self, rev):
         self._pane.settle()
@@ -1032,6 +1075,10 @@ class App:
         self.send_now = threading.Event()
         self.phone = phone.Phone(store, self.send_now.set)
         self._ended, self._saved = False, None
+        self._files, self.version = files_used(), version()
+        self._stamp, self._hash, self._old = files_stamp(self._files), None, False
+        with contextlib.suppress(OSError):
+            self._hash = files_hash(self._files)
         # The small formats stay in front. The large one does not, unless asked: it would
         # hide the terminal it opens.
         self.places, self.pins = {}, {"small": True, "wide": False}
@@ -1045,6 +1092,16 @@ class App:
                     "view": p["view"] if p["view"] in VIEWS else "moi",
                     "fmt": p["fmt"] if p["fmt"] in FORMATS else "compact",
                     "corners": {k: (int(x), int(y)) for k, (x, y) in p["corners"].items()}}
+
+    def old(self):
+        """True when the code on the disk is no longer the one that runs: the window must be
+        reopened. Read again only when a file was written, and then by its contents."""
+        now = files_stamp(self._files)
+        if now != self._stamp:
+            with contextlib.suppress(OSError):       # being replaced: at the next call
+                self._old = files_hash(self._files) != self._hash
+                self._stamp = now
+        return self._old
 
     # -------- windows
     def pinned(self, fmt):
@@ -1214,7 +1271,7 @@ class App:
         if before:
             log("the last run (pid %s) ended without a word: program killed, crash or power cut"
                 % before)
-        log("start: pid %d" % os.getpid())
+        log("start: pid %d, version %s" % (os.getpid(), self.version["id"] or "unknown"))
 
     def ended(self, why):
         if self._ended:

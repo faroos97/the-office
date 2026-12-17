@@ -435,6 +435,48 @@ class Window(unittest.TestCase):
         p.place(a.places["main"]["fmt"])
         self.assertEqual(self.at, [300, 200, 344, 460])
 
+    def test_the_version_is_shown_and_an_old_window_says_so(self):
+        self.addCleanup(setattr, widget, "PAGE", widget.PAGE)
+        widget.PAGE = os.path.join(self.dir, "page.html")
+        with open(widget.PAGE, "w") as f:
+            f.write("one")
+        a, p = self.app()
+        got = widget.Bridge(p).hello()
+        self.assertFalse(got["old"])
+        self.assertEqual(got["version"], a.version)
+        with open(widget.PAGE, "w") as f:
+            f.write("another")
+        self.assertTrue(widget.Bridge(p).hello()["old"])
+        with open(widget.PAGE, "w") as f:                # back to the same text
+            f.write("one")
+        os.utime(widget.PAGE, (1, 1))
+        self.assertFalse(widget.Bridge(p).hello()["old"])
+        os.remove(widget.PAGE)
+        self.assertTrue(widget.Bridge(p).hello()["old"])
+
+    def test_the_version_looks_only_at_what_the_widget_runs(self):
+        names = {os.path.basename(f) for f in widget.files_used()}
+        self.assertLessEqual({"widget.py", "reply.py", "phone.py", "widget.html"}, names)
+        self.assertNotIn("runner.py", names)
+
+    def test_without_git_the_version_is_the_date_of_the_files(self):
+        def none(*_, **__):
+            raise FileNotFoundError
+        got = widget.version(none)
+        self.assertEqual(got["id"], "")
+        self.assertGreater(got["at"], 1_600_000_000)
+        bad = mock.Mock(return_value=mock.Mock(stdout=""))
+        self.assertEqual(widget.version(bad), got)
+
+    def test_a_move_is_written(self):
+        _, p = self.app()
+        p.place("compact")
+        p.settle()
+        self.at[:2] = 300, 200
+        p.settle()
+        with open(widget.LOG, encoding="utf-8") as f:
+            self.assertEqual([x.split(" ", 2)[2] for x in f], ["moved to 300, 200\n"])
+
     def test_left_half_outside_it_comes_back(self):
         _, p = self.app()
         p.place("compact")
