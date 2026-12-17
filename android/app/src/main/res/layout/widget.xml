@@ -1,70 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- The picture is sent twice; the phone shows the one of its theme. layout-night/widget.xml differs by that only. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_back"
-    android:clipToOutline="true"
-    android:orientation="vertical"
-    android:paddingStart="16dp"
-    android:paddingTop="8dp"
-    android:paddingEnd="8dp"
-    android:paddingBottom="12dp">
+    android:clipToOutline="true">
 
-    <LinearLayout
+    <ImageView
+        android:id="@+id/day"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-        <TextView
-            android:id="@+id/count"
-            style="@style/W"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:textFontWeight="800"
-            android:textSize="28sp" />
-        <TextView
-            android:id="@+id/label"
-            style="@style/W"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:maxLines="1"
-            android:textFontWeight="700"
-            android:textSize="17sp" />
-        <ImageView
-            android:id="@+id/refresh"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:contentDescription="Actualiser"
-            android:scaleType="center"
-            android:src="@drawable/refresh" />
-    </LinearLayout>
-
-    <LinearLayout
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:visibility="visible" />
+    <ImageView
+        android:id="@+id/night"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:visibility="gone" />
+    <FrameLayout
         android:id="@+id/rows"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:orientation="vertical" />
-
-    <TextView
-        android:id="@+id/more"
-        style="@style/W"
+        android:layout_height="match_parent" />
+    <FrameLayout
+        android:id="@+id/zones"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:maxLines="2"
-        android:textFontWeight="700"
-        android:textSize="14sp" />
-    <TextView
-        android:id="@+id/age"
-        style="@style/W"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:maxLines="2"
-        android:textColor="@color/ink2"
-        android:textSize="13sp" />
-</LinearLayout>
+        android:layout_height="match_parent" />
+</FrameLayout>

@@ -109,17 +109,18 @@ abstract class Screen : Activity() {
         }
     }
 
-    /** Fingerprint, face or the phone's PIN. The Keystore only opens [locked] after it. */
-    protected fun unlock(title: String, about: String, locked: Cipher, no: () -> Unit, yes: (Cipher) -> Unit) {
-        BiometricPrompt.Builder(this).setTitle(title).setDescription(about)
-            .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL)
-            .build().authenticate(BiometricPrompt.CryptoObject(locked), CancellationSignal(), mainExecutor,
-                object : BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) {
-                        r.cryptoObject?.cipher?.let(yes) ?: no()
-                    }
+}
 
-                    override fun onAuthenticationError(code: Int, why: CharSequence) = no()
-                })
-    }
+/** Fingerprint, face or the phone's PIN. The Keystore only opens [locked] after it. */
+fun Activity.unlock(title: String, about: String, locked: Cipher, no: () -> Unit, yes: (Cipher) -> Unit) {
+    BiometricPrompt.Builder(this).setTitle(title).setDescription(about)
+        .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL)
+        .build().authenticate(BiometricPrompt.CryptoObject(locked), CancellationSignal(), mainExecutor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) {
+                    r.cryptoObject?.cipher?.let(yes) ?: no()
+                }
+
+                override fun onAuthenticationError(code: Int, why: CharSequence) = no()
+            })
 }

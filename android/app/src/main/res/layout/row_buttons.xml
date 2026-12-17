@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:paddingTop="14dp"
+    android:paddingBottom="14dp">
+    <TextView
+        android:id="@+id/b0"
+        style="@style/W"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="0dp"
+        android:layout_weight="1"
+        android:background="@drawable/fill"
+        android:gravity="center"
+        android:minHeight="48dp"
+        android:padding="4dp"
+        android:textFontWeight="700"
+        android:textSize="16sp"
+        android:visibility="gone" />
+    <TextView
+        android:id="@+id/b1"
+        style="@style/W"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:layout_weight="1"
+        android:background="@drawable/edge"
+        android:gravity="center"
+        android:minHeight="48dp"
+        android:padding="4dp"
+        android:textFontWeight="700"
+        android:textSize="16sp"
+        android:visibility="gone" />
+    <TextView
+        android:id="@+id/b2"
+        style="@style/W"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:layout_weight="1"
+        android:background="@drawable/edge"
+        android:gravity="center"
+        android:minHeight="48dp"
+        android:padding="4dp"
+        android:textFontWeight="700"
+        android:textSize="16sp"
+        android:visibility="gone" />
+</LinearLayout>

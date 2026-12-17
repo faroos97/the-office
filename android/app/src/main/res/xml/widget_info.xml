@@ -1,15 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- updatePeriodMillis is 0: RefreshJob does it. not_keyguard: never on the lock screen. -->
+<!-- updatePeriodMillis is 0: RefreshJob does it. not_keyguard: never on the lock screen.
+     4 x 4 at first; down to 4 x 2, where it draws its small size. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_about"
-    android:initialLayout="@layout/widget"
-    android:minWidth="180dp"
-    android:minHeight="110dp"
-    android:minResizeWidth="110dp"
-    android:minResizeHeight="50dp"
+    android:initialLayout="@layout/widget_start"
+    android:minWidth="300dp"
+    android:minHeight="170dp"
+    android:minResizeWidth="300dp"
+    android:minResizeHeight="170dp"
     android:previewLayout="@layout/widget_preview"
     android:resizeMode="horizontal|vertical"
     android:targetCellWidth="4"
-    android:targetCellHeight="3"
+    android:targetCellHeight="4"
     android:updatePeriodMillis="0"
     android:widgetCategory="home_screen|not_keyguard" />
