@@ -48,12 +48,13 @@ class Brain private constructor(private val app: Context) {
             val why = when (val got = api().state(token)) {
                 is Reply.Ok -> {
                     val now = System.currentTimeMillis() / 1000
+                    val was = kept?.cards.orEmpty()
                     synchronized(own) {
                         if (token() != token) return         // forgotten, or paired again, meanwhile
                         vault.put("board", JSONObject().put("got", now).put("data", got.data).toString())
                         kept = Board.of(got.data, now)
                     }
-                    follow(now)
+                    follow(now, was)
                     ""
                 }
                 is Reply.Refused -> if (got.code == 401) return gone(token) else got.text.ifEmpty { "Le PC a refusé." }
@@ -65,7 +66,7 @@ class Brain private constructor(private val app: Context) {
     }
 
     /** Where the answers given here have come to, and why an opened question is not there any more. */
-    private fun follow(now: Long) {
+    private fun follow(now: Long, was: List<Card>) {
         val b = board() ?: return
         for (g in given) {
             if (g.state == "got") continue
@@ -78,8 +79,9 @@ class Brain private constructor(private val app: Context) {
         for (num in open.toSet()) {
             if (b.cards.any { it.num == num } || given.any { it.num == num }) continue
             val c = (card(num) as? Reply.Ok)?.let { Card.of(it.data) } ?: continue
-            val why = if (c.closed) c.why else "${c.to} est passé à autre chose. Ta réponse n'arriverait plus."
-            vault.put("shut", Shut(num, c.text, why, if (c.closed) c.closedAt else 0).json().toString())
+            val why = c.why.ifEmpty { "${c.to.ifEmpty { "Son agent" }} est passé à autre chose. Ta réponse n'arriverait plus." }
+            val text = c.text.ifEmpty { was.firstOrNull { it.num == num }?.text.orEmpty() }
+            vault.put("shut", Shut(num, text, why, if (c.closed) c.closedAt else 0).json().toString())
         }
     }
 

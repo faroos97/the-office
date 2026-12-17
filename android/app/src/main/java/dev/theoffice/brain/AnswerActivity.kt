@@ -189,6 +189,34 @@ class AnswerActivity : Activity() {
         busy = true
         root.removeAllViews()
         root.alpha = 1f
+        fresh(c) { fingerprint(locked, a, c, how) }
+    }
+
+    /** The card as the PC has it now, read before the fingerprint: a question that closed asks for nothing. */
+    private fun fresh(c: Card, then: () -> Unit) {
+        val p = panel()
+        text(p, "Lecture de la question sur le PC…", 17f, 700).accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        thread {
+            val got = brain.card(num)
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                val now = (got as? Reply.Ok)?.let { Card.of(it.data) }
+                when {
+                    got is Reply.Refused && got.code == 404 -> say("Question fermée", "Elle n'est plus sur le PC.")
+                    got is Reply.Refused -> say("Réponse impossible", got.text.ifEmpty { "Le PC a refusé." })
+                    got is Reply.Silent -> say(Scene.OUT, "Réponse impossible tant que le PC ne répond pas. ${got.why}")
+                    now == null -> say("Réponse impossible", "")
+                    now.shut -> say("Question fermée", now.why.ifEmpty { "Elle n'attend plus ta réponse." })
+                    now.send?.going == true -> say("Déjà répondu", "${now.send.title} : « ${now.send.say} ».")
+                    now.seal != c.seal -> say("Cette question a changé", "Relis-la dans le widget avant de répondre.")
+                    else -> then()
+                }
+            }
+        }
+    }
+
+    private fun fingerprint(locked: javax.crypto.Cipher, a: Answer, c: Card, how: String) {
+        root.removeAllViews()
         unlock("Confirmer : ${a.say}", c.text, locked, {
             busy = false
             if (how == "texte") write(c) else finish()

@@ -57,7 +57,9 @@ AT_THE_PC = re.compile(r"""
     \b(?:à|sur)\s(?:l['’]|ton\s|cet\s|un\s)écran\b
   | \b(?:dans|sur|ferme[rs]?|ouvre|ouvrir|clique[rs]?|regarde[rs]?)\s(?:\w+\s)?
         (?:la|ta|cette|une|le|ton|ce|un)\s(?:fenêtre|terminal|console|navigateur|onglet)\b
-  | \b(?:devant|sur)\s(?:le|ton|ce)\s(?:pc|ordinateur)\b
+  | \bdevant\s(?:le|ton|ce)\s(?:pc|ordinateur)\b
+  | \b(?:vois|voir|regarde[rs]?|lis|lire|affich\w*|clique[rs]?|ouvre|ouvrir)\s(?:\S+\s){0,4}?
+        sur\s(?:le|ton|ce)\s(?:pc|ordinateur)\b
   | \bci-(?:dessus|dessous|contre)\b | \b(?:lis|relis|regarde|vois)\splus\shaut\b
   | \bcapture\sd['’]écran\b
     """, re.IGNORECASE | re.VERBOSE)
@@ -100,6 +102,17 @@ def clean(value, key=""):
 def answerable(x):
     """Can the phone still answer this question? Not once its agent has moved on."""
     return not x.get("moved") or (x.get("send") or {}).get("state") in _GOING
+
+
+def hidden(x, group):
+    """Why the phone does not show this open card, said on the phone, or "" when it does."""
+    if group == "plus_tard":
+        return "Elle a été remise à plus tard sur le PC."
+    if group == "depassees" or not answerable(x):
+        return "%s est passé à autre chose. Ta réponse n'arriverait plus." % (x.get("to") or "Son agent")
+    if x.get("kind") == "question" and group == "questions" and AT_THE_PC.search(x.get("text") or ""):
+        return "Elle ne se règle que devant le PC."
+    return ""
 
 
 def short(did, label):
@@ -294,8 +307,12 @@ class Phone:
         """One card as it is now: open, or closed with its answer. None when unknown."""
         with self.store.lock:
             items, at = (self.store.snapshot or {}).get("items") or {}, self.store.refreshed
-        for x in [x for k in (*_GROUPS, "plus_tard", "depassees") for x in items.get(k) or []]:
+        for k, x in [(k, x) for k in (*_GROUPS, "plus_tard", "depassees") for x in items.get(k) or []]:
             if x["num"] == num:
+                why = hidden(x, k)
+                if why:                  # not on the phone: only why, never what it asks
+                    return clean({"num": num, "kind": x["kind"], "state": "hidden", "why": why,
+                                  "to": x.get("to") or "", "at": int(at)})
                 return clean(dict(card(x), state="open", said=x.get("said") or "", at=int(at)))
         for x in items.get("decisions") or []:
             if x["num"] == num:
@@ -305,6 +322,16 @@ class Phone:
                               "why": _CLOSED.get(x["closed_by"], "Elle est réglée."),
                               "send": x.get("send"), "at": int(at)})
         return None
+
+    def hidden(self, num):
+        """Why the phone may not answer this card now, or "" when it may."""
+        with self.store.lock:
+            items = (self.store.snapshot or {}).get("items") or {}
+        for k in (*_GROUPS, "plus_tard", "depassees"):
+            for x in items.get(k) or []:
+                if x["num"] == num:
+                    return hidden(x, k)
+        return ""
 
     # -------- answering
     def answer(self, d, token):
@@ -331,6 +358,9 @@ class Phone:
                 return 200, got
             if x and x["origin"] == "agent":
                 x["said"] = self.store.answerable(x, boss)["said"]
+            why = x and x["state"] == "open" and self.hidden(num)
+            if why:                              # not on the phone: its own seal is not enough
+                return 409, {"text": why, "closed": True}
             if not x or x["state"] != "open" or not hmac.compare_digest(
                     seal(x).encode(), str(d.get("seal")).encode("utf-8", "replace")):
                 return 409, {"text": "Cette question a changé depuis l'affichage. Relis la"

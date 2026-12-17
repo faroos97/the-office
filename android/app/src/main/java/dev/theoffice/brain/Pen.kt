@@ -53,9 +53,10 @@ fun Curve.from(t: Float): Curve {
 
 /**
  * Draws in the mockup's own units: 374 wide. [k] is how many pixels one unit has, [fs] the
- * phone's text size. Everything measured here is what is drawn: same font, same width.
+ * phone's text size in the picture, [list] the one of the widget's list, which has no ceiling.
+ * Everything measured here is what is drawn: same font, same width.
  */
-class Pen(private val context: Context, val c: Canvas, val k: Float, val fs: Float, val of: Colours) {
+class Pen(private val context: Context, val c: Canvas, val k: Float, val fs: Float, val of: Colours, val list: Float = fs) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
 
@@ -153,6 +154,14 @@ class Pen(private val context: Context, val c: Canvas, val k: Float, val fs: Flo
     }
 
     fun lines(t: String, w: Float, size: Float, weight: Int) = layout(Words.nb(t), w, size, weight, 0, 99).lineCount
+
+    /** The height of [t] in a row of the widget's list, as a TextView there lays it out. */
+    fun listTall(t: String, w: Float, size: Float, weight: Int): Float {
+        val p = paint(size * list * k, weight, 0)
+        val s = Words.nb(t)
+        return StaticLayout.Builder.obtain(s, 0, s.length, p, (w * k).toInt().coerceAtLeast(1)).setIncludePad(true)
+            .setLineSpacing(0f, 1.1f).build().height / k
+    }
 
     /** The height of [n] lines. */
     fun tall(size: Float, n: Int = 1) = n * lead(size) * size * fs

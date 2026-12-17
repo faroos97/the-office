@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.util.SizeF
@@ -16,6 +18,7 @@ import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import kotlin.concurrent.thread
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -40,12 +43,17 @@ class BrainWidget : AppWidgetProvider() {
     class Fit(width: Float, height: Float) {
         private val wide = min(width / 374, height / 419)
         val big = wide >= .85f
-        val s = if (big) min(wide, 1.25f) else min(min(width / 374, height / 204), 1.25f)
+        // Small and narrow, as with 5 columns, or short: the drawing keeps the size where every touch
+        // keeps 48 dp, and gets narrower or shorter instead of smaller.
+        val s = if (big) min(wide, 1.25f) else min(max(min(width / 374, height / 204), NARROW), 1.25f)
         val w = width / s
         val h = height / s
     }
 
     companion object {
+        /** The smallest the small drawing gets: its nodes and fruits, 54 and 53 apart, keep 48 dp. */
+        const val NARROW = .92f
+
         /** For a launcher that does not say: a 4 x 4 and a 4 x 2. */
         private val sizes = listOf(SizeF(374f, 419f), SizeF(374f, 204f))
         private val lock = Any()
@@ -84,17 +92,24 @@ class BrainWidget : AppWidgetProvider() {
                 System.currentTimeMillis() / 1000, reading)
         }
 
+        /** The text size in the picture: it grows with the phone's, up to where the drawing still holds. */
+        fun drawn(scale: Float, s: Float) = scale.coerceIn(.85f, 1.3f) / min(1f, s)
+
+        /** The text size in the list, real text at the phone's own size: measured with no ceiling. */
+        fun listed(scale: Float, s: Float) = scale.coerceAtLeast(.85f) / min(1f, s)
+
         /** Draws one size: [sharp] is the picture's pixels per dp. */
         fun view(context: Context, id: Int, f: Facts, size: SizeF, sharp: Float, moved: Boolean = false, out: ((Boolean, Bitmap, Shown) -> Unit)? = null): RemoteViews {
             val fit = Fit(size.width, size.height)
-            val fs = context.resources.configuration.fontScale.coerceIn(.85f, 1.3f) / min(1f, fit.s)
+            val scale = context.resources.configuration.fontScale
+            val fs = drawn(scale, fit.s)
             val v = RemoteViews(context.packageName, R.layout.widget)
             var shown: Shown? = null
             for ((dark, image) in listOf(false to R.id.day, true to R.id.night)) {
                 val k = sharp * fit.s
                 val bmp = Bitmap.createBitmap((fit.w * k).toInt().coerceAtLeast(1), (fit.h * k).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
                 val c = Canvas(bmp).apply { scale(k, k) }
-                shown = Scene(f, Pen(context, c, k, fs, Colours(dark)), fit.w, fit.h, fit.big).draw()
+                shown = Scene(f, Pen(context, c, k, fs, Colours(dark), listed(scale, fit.s)), fit.w, fit.h, fit.big, fit.s).draw()
                 v.setImageViewBitmap(image, bmp)
                 out?.invoke(dark, bmp, shown)
             }
@@ -118,7 +133,10 @@ class BrainWidget : AppWidgetProvider() {
                 v.setViewLayoutWidth(R.id.list, box[2] * fit.s, TypedValue.COMPLEX_UNIT_DIP)
                 v.setViewLayoutHeight(R.id.list, box[3] * fit.s, TypedValue.COMPLEX_UNIT_DIP)
                 val items = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(5).setHasStableIds(true)
-                s.rows.forEachIndexed { i, r -> items.addItem(i.toLong(), row(context, r, s.hot)) }
+                s.rows.forEachIndexed { i, r ->
+                    val n = r.buttons.take(3).size.coerceAtLeast(1)
+                    items.addItem(i.toLong(), row(context, r, s.hot, pencil(context, (box[2] * fit.s - 8 * (n - 1)) / n - 8)))
+                }
                 v.setRemoteAdapter(R.id.list, items.build())
                 val answers = s.rows.any { r -> r.buttons.any { it.first.startsWith("say:") } }
                 v.setPendingIntentTemplate(R.id.list, if (answers) answering(context, id) else taps(context, id))
@@ -130,7 +148,19 @@ class BrainWidget : AppWidgetProvider() {
             return v
         }
 
-        private fun row(context: Context, r: Row, hot: Boolean): RemoteViews {
+        /** Does "✎ Écrire" hold on one line in a list button [wide] dp across, at the phone's text size? */
+        private fun pencil(context: Context, wide: Float): Boolean {
+            val m = context.resources.displayMetrics
+            val p = Paint().apply {
+                textSize = 16 * context.resources.configuration.fontScale * m.density
+                typeface = Typeface.create(Typeface.DEFAULT, 700, false)
+            }
+            return p.measureText(WRITE) / m.density <= wide
+        }
+
+        private const val WRITE = "✎\u00A0Écrire"
+
+        private fun row(context: Context, r: Row, hot: Boolean, pencil: Boolean = false): RemoteViews {
             val on = if (hot) R.color.w_on else R.color.w_paper
             fun go(v: RemoteViews, view: Int, go: String) = v.setOnClickFillInIntent(view, Intent().putExtra("go", go))
             return when (r.kind) {
@@ -158,7 +188,9 @@ class BrainWidget : AppWidgetProvider() {
                     r.buttons.take(3).forEachIndexed { i, (to, name) ->
                         val b = listOf(R.id.b0, R.id.b1, R.id.b2)[i]
                         setViewVisibility(b, View.VISIBLE)
-                        setTextViewText(b, name)
+                        // The pencil as a letter: a picture would sit at the edge, away from the word.
+                        setTextViewText(b, if (name == "Écrire" && pencil) WRITE else name)
+                        setContentDescription(b, name)
                         setColor(b, "setTextColor", if (i == 0) (if (hot) R.color.ask else R.color.w_ink) else on)
                         setColorStateList(b, "setBackgroundTintList", on)
                         go(this, b, to)
@@ -197,7 +229,8 @@ class BrainWidget : AppWidgetProvider() {
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
         private fun answering(context: Context, id: Int) = PendingIntent.getActivity(context, id,
-            AnswerActivity.intent(context, id, "").setData(Uri.parse("brain://$id/answer")),
+            // No "go" here: the template's extras win over each button's, and every button would say "".
+            AnswerActivity.intent(context, id, "").apply { removeExtra("go") }.setData(Uri.parse("brain://$id/answer")),
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 }

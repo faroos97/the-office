@@ -6,10 +6,15 @@ import android.graphics.Path
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
 /** A part of the picture that answers to a finger, in the picture's units. [go] is what it does. */
+/** The small brain's nodes around its middle, at (80, 80), and the small tree's fruits. */
+val SMALL_NODES = listOf(26f to 26f, 80f to 26f, 134f to 26f, 134f to 80f, 134f to 134f, 80f to 134f, 26f to 134f, 26f to 80f)
+val SMALL_FRUITS = listOf(27f to 78f, 80f to 27f, 133f to 80f)
+
 data class Zone(val x: Float, val y: Float, val w: Float, val h: Float, val go: String, val says: String)
 
 /** The zones grown to 48 dp on the screen when the drawing is drawn at [s] of its size, inside [w] x [h]
@@ -117,7 +122,8 @@ class Facts(
 }
 
 /** The widget itself: the tree or the brain, planted in a ground that asks and answers. */
-class Scene(private val f: Facts, private val pen: Pen, private val w: Float, private val h: Float, private val big: Boolean) {
+class Scene(private val f: Facts, private val pen: Pen, private val w: Float, private val h: Float, private val big: Boolean,
+            private val s: Float = 1f) {
     private val zones = ArrayList<Zone>()
     private val rows = ArrayList<Row>()
     private var box: FloatArray? = null
@@ -287,7 +293,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
     }
 
     private fun treeSmall() {
-        val at = listOf(27f to 78f, 80f to 27f, 133f to 80f)
+        val at = SMALL_FRUITS
         pen.c.save()
         pen.c.translate(0f, drop)
         trunk(76f, 162f, 21f, 22f)
@@ -400,8 +406,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
     private fun brainSmall() {
         // 54 apart, so each node keeps 48 dp of touch on a narrow screen; half the drop only,
         // so the bottom row stays clear of the switch.
-        val at = listOf(26f to 26f, 80f to 26f, 134f to 26f, 134f to 80f, 134f to 134f, 80f to 134f, 26f to 134f, 26f to 80f)
-        val lift = drop / 2
+        val at = SMALL_NODES
         pen.c.save()
         pen.c.translate(0f, lift)
         side(0f, 6f, 160f, 154f)
@@ -410,7 +415,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
         hill(0f)
         f.around.forEachIndexed { i, d -> zone(at[i].first - 24, at[i].second - 24 + lift, 48f, 48f, pick(d), said(d)) }
         zone(56f, 56 + lift, 48f, 48f, pick(f.center), said(f.center))
-        switchSmall()
+        if (!short) switchSmall()
         groundFirm()
     }
 
@@ -438,7 +443,14 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
     }
 
     private fun low(all: List<Pair<String, String>>) =
-        buttons(all, if (big) 14f else 172f, if (big) h - 59 else h - 56, if (big) w - 28 else w - 180)
+        buttons(if (short && !me && all.size < 2) all.map { (go, l) -> go to if (l == "La question") "Lire" else l } + ("moi" to "Moi") else all,
+            if (big) 14f else 172f, if (big) h - 59 else h - 56, if (big) w - 28 else w - 180)
+
+    /** A small brain too short for its switch under the bottom row: the switch goes to the ground. */
+    private val short = !big && !me && 134 + lift + 72 / s + .25f > h
+
+    /** How far the small brain comes down: half the drop, never up (its top row is at the edge already). */
+    private val lift get() = max(0f, drop / 2)
 
     private class Say(val text: String, val size: Float, val most: Int)
 
@@ -458,6 +470,9 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
 
     private fun retry() = "read" to if (f.reading) "Lecture…" else "Réessayer"
 
+    /** The next question's button: how many are left, when the words fit. */
+    private fun next(n: Int, room: Float) = "Suivante, il en reste $n".takeIf { pen.wide(it, 16f, 700) <= room } ?: "Suivante ($n)"
+
     private fun mute() = block("pc", if (f.board == null) "Pas encore lu" else "Pas à jour", Say(OUT, if (big) 22f else 18f, 1),
         Say(if (big && f.board != null) "Le dessin a pu changer. Réponse impossible tant que le PC ne répond pas." else "Réponse impossible pour l'instant.", 15f, 2),
         listOf(retry()), "$OUT. Voir pourquoi")
@@ -468,8 +483,8 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
         if (g != null) {
             val n = f.waiting.size
             return block("q:${g.num}", f.name(g.dept).short, Say(g.title, if (big) 26f else 22f, 1),
-                Say(if (g.state == "unsure") "Le PC n'a pas dit s'il a pris « ${g.say} »." else if (big) "${g.say}. ${g.text}" else g.say, 15f, 2),
-                listOf(if (n > 0) "next" to (if (big) "Suivante, il en reste $n" else "Suivante") else "ent" to "Voir l'entreprise"),
+                Say(if (g.state == "unsure") "Le PC n'a pas dit s'il a pris « ${g.say} »." else "${g.say}. ${g.text}", 15f, 2),
+                listOf(if (n > 0) "next" to next(n, (if (big) w - 28 else w - 180) - 16) else "ent" to "Voir l'entreprise"),
                 "${g.title} : ${g.say}. ${g.text}")
         }
         val c = f.chosen ?: return calm()
@@ -561,7 +576,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
 
     /** How tall the rows of a question are, with a margin for the launcher's own measuring. */
     private fun tall(body: List<Row>) = body.sumOf { r ->
-        (r.top + pen.tall(r.size, pen.lines(r.text, w - 36, r.size, if (r.kind == "body") 400 else 700))).toDouble()
+        (r.top + pen.listTall(r.text, w - 36, r.size, if (r.kind == "body") 400 else 700)).toDouble()
     }.toFloat() + 4
 
     private fun back(): String = when (val l = f.look.open.dropLast(1).lastOrNull()) {

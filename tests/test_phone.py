@@ -240,11 +240,29 @@ class Context(Phone):
         self.assertNotIn("998877", got["confirm"])
         self.assertEqual(self.send("texte", text, confirm=got["confirm"])[0], 200)
 
+    def assertShut(self, why, seal):
+        got = self.card()
+        self.assertEqual((got["state"], got["why"]), ("hidden", why))
+        for shown in ("text", "seal", "detail", "said"):    # why, never what it asks
+            self.assertNotIn(shown, got)
+        code, got = self.send(seal=seal)
+        self.assertEqual((code, got["text"], got["closed"]), (409, why, True))
+        self.assertEqual(self.typed, [])
+
     def test_a_question_left_behind_is_not_shown(self):
+        seal = self.card()["seal"]
         self.says("agent", "Je continue autrement.\nÉTAT : FINI : rangé")
         self.s.refresh()
         self.assertEqual(self.cards()["questions"], [])
-        self.assertTrue(self.card()["moved"])            # still read by its number, to say why
+        self.assertShut("Essai est passé à autre chose. Ta réponse n'arriverait plus.", seal)
+
+    def test_a_question_put_off_says_so(self):
+        seal = self.card()["seal"]
+        with brain.connect() as c:
+            brain.postpone(c, self.q, "2099-01-01")
+        self.s.refresh()
+        self.assertEqual((self.cards()["questions"], self.cards()["later"]), ([], 1))
+        self.assertShut("Elle a été remise à plus tard sur le PC.", seal)
 
     def test_a_question_for_someone_at_the_pc_is_only_counted(self):
         for q in ("Tu vois le message à l'écran ?", "Je garde le texte ci-dessus ?",
@@ -260,6 +278,15 @@ class Context(Phone):
         self.s.refresh()
         got = self.cards()
         self.assertEqual((got["questions"], got["on_pc"]), ([], 1))
+        self.assertShut("Elle ne se règle que devant le PC.", None)
+
+    def test_doing_something_on_the_pc_is_answered_from_the_phone(self):
+        for q in ("Je lance le test sur ton PC ?", "J'installe la mise à jour sur ce PC ?",
+                  "On garde le PC allumé cette nuit ?"):
+            self.assertNotRegex(q, phone.AT_THE_PC)
+        for q in ("Tu es devant ton PC ?", "Tu vois l'erreur affichée sur ton PC ?",
+                  "Tu peux cliquer sur le bouton bleu sur ton PC ?"):
+            self.assertRegex(q, phone.AT_THE_PC)
 
     def test_why_it_closed(self):
         for by in ("orchestrateur", "clic", "retire", "pr", "doublon", "autre"):

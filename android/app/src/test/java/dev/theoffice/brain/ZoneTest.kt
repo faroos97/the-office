@@ -53,4 +53,61 @@ class ZoneTest {
         val z = Zone(14f, 300f, 110f, 48f, "a", "a")
         assertEquals(z, reach(listOf(z), 1f, 374f, 419f).single())
     }
+
+    /** The small brain as Scene places it, with its switch, at the size a widget [width] x [height] dp gets. */
+    private fun smallBrain(width: Float, height: Float): Pair<BrainWidget.Fit, List<Zone>> {
+        val fit = BrainWidget.Fit(width, height)
+        val lift = maxOf(0f, (fit.h - 204) / 2)
+        val nodes = SMALL_NODES.mapIndexed { i, (x, y) -> Zone(x - 24, y - 24 + lift, 48f, 48f, "n$i", "n$i") }
+        // Too short for the switch under the bottom row, Scene puts it in the ground, at the right.
+        val short = 134 + lift + 72 / fit.s + .25f > fit.h
+        val switch = Zone(2f, 155 + fit.h - 204, 148f, 48f, "ent", "ent").takeIf { !short }
+        return fit to listOfNotNull(*nodes.toTypedArray(), Zone(56f, 56 + lift, 48f, 48f, "c", "c"), switch)
+    }
+
+    @Test fun aNarrowSmallWidgetGetsNarrowerNotSmaller() {
+        for (width in listOf(300f, 320f, 347f)) {
+            val fit = BrainWidget.Fit(width, 250f)
+            assertFalse(fit.big)
+            assertTrue("$width dp", fit.s >= BrainWidget.NARROW)
+            assertEquals(width, fit.w * fit.s, .01f)
+        }
+        val short = BrainWidget.Fit(374f, 178f)                       // two rows of a tall grid
+        assertEquals(BrainWidget.NARROW, short.s, .001f)
+        assertEquals(178f, short.h * short.s, .01f)
+        assertEquals(374f, BrainWidget.Fit(374f, 204f).w, .01f)       // at its own size, as drawn
+    }
+
+    @Test fun theSmallBrainKeeps48dpDownTo300dpWide() {
+        for (width in listOf(300f, 320f, 347f)) for (height in listOf(160f, 178f, 189f, 205f, 220f, 250f, 300f)) {
+            val (fit, all) = smallBrain(width, height)
+            val got = reach(all, fit.s, fit.w, fit.h)
+            for (z in got) assertTrue("${z.go} at $width x $height: ${z.w * fit.s} x ${z.h * fit.s} dp",
+                z.w * fit.s >= 47.99f && z.h * fit.s >= 47.99f)
+            for (a in got) for (b in got) if (a !== b) assertFalse("${a.go} and ${b.go}", meet(a, b))
+        }
+    }
+
+    @Test fun theSmallTreeKeeps48dpDownTo300dpWide() {
+        val fit = BrainWidget.Fit(300f, 189f)
+        val all = SMALL_FRUITS.mapIndexed { i, (x, y) -> Zone(x - 24, y - 24 + fit.h - 204, 48f, 48f, "f$i", "f$i") } +
+            Zone(2f, 155 + fit.h - 204, 148f, 48f, "ent", "ent")
+        val got = reach(all, fit.s, fit.w, fit.h)
+        for (z in got) assertTrue("${z.go}: ${z.w * fit.s} x ${z.h * fit.s} dp", z.w * fit.s >= 47.99f && z.h * fit.s >= 47.99f)
+        for (a in got) for (b in got) if (a !== b) assertFalse("${a.go} and ${b.go}", meet(a, b))
+    }
+
+    @Test fun at080TheOldGridCouldNotHold() {
+        // What the review found: drawn at 0.80, nodes 54 apart get 43 dp. The narrow size never draws there.
+        val s = .80f
+        val (a, b) = reach(listOf(Zone(2f, 2f, 48f, 48f, "a", "a"), Zone(56f, 2f, 48f, 48f, "b", "b")), s, 374f, 204f)
+        assertTrue(a.w * s < 48f || b.w * s < 48f)
+        assertTrue(BrainWidget.Fit(300f, 178f).s > s)
+    }
+
+    @Test fun theListIsMeasuredAtThePhonesOwnSize() {
+        assertEquals(1.3f, BrainWidget.drawn(2f, 1f), .001f)          // the picture has a ceiling
+        assertEquals(2f, BrainWidget.listed(2f, 1f), .001f)           // the list's real text has none
+        assertEquals(2f / .92f, BrainWidget.listed(2f, .92f), .001f)
+    }
 }

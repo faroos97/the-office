@@ -35,6 +35,9 @@ data class Card(
 ) {
     val question get() = kind == "question"
 
+    /** Closed, or open on the PC but not on the phone (put off, left behind, only for the PC): [why] says which. */
+    val shut get() = closed || why.isNotEmpty()
+
     /** The answers this card takes from a phone. A question that is open has only words. */
     val ways get() = if (!question) listOf("fait") else if (yesNo) listOf("oui", "non", "texte") else listOf("texte")
 
