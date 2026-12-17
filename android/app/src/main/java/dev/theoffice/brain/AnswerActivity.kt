@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
@@ -106,6 +107,7 @@ class AnswerActivity : Activity() {
     }
 
     private fun buttons(p: LinearLayout, vararg all: Pair<String, (() -> Unit)?>): List<Button> {
+        val shown = SystemClock.uptimeMillis()           // a touch or key meant for the panel before does not land here
         val row = LinearLayout(this).apply { gravity = Gravity.END }
         p.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         return all.mapIndexed { i, (name, tap) ->
@@ -124,7 +126,7 @@ class AnswerActivity : Activity() {
                     cornerRadius = dp(24).toFloat()
                     setColor(if (main) getColor(R.color.ask) else 0)
                 }
-                setOnClickListener { tap?.invoke() ?: leave() }
+                setOnClickListener { if (SystemClock.uptimeMillis() - shown >= 500) tap?.invoke() ?: leave() }
                 row.addView(this, LinearLayout.LayoutParams(-2, dp(48)).apply { marginStart = dp(8) })
             }
         }
