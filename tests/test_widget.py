@@ -710,6 +710,23 @@ class Window(unittest.TestCase):
         with open(widget.LOG, encoding="utf-8") as f:
             self.assertEqual([x.split(" ", 2)[2] for x in f], ["moved to 300, 200\n"])
 
+    def test_a_remote_desktop_changes_the_screen_and_back(self):
+        """Windows moves the window itself then: no drag, and the place comes back after."""
+        _, p = self.app()
+        p.place("wide")
+        self.at[:2] = 100, 100
+        p.settle()
+        mine, corners = list(self.at), dict(p.corners)
+        with mock.patch.object(widget, "work_area", lambda corner=None: (0, 0, 920, 1950)):
+            self.at[:2] = 0, 0
+            p.settle()
+            self.assertEqual(self.at, [8, 8, 904, 1934])  # all of a narrow screen
+            p.settle()
+            self.assertEqual(p.corners, corners)
+        self.at[:2] = 40, 40
+        p.settle()
+        self.assertEqual((self.at, p.corners), (mine, corners))
+
     def test_left_half_outside_it_comes_back(self):
         _, p = self.app()
         p.place("compact")

@@ -904,6 +904,8 @@ class Store:
             s.update(state="waiting", note={
                 "draft": "Il y a du texte non envoyé dans la fenêtre. Il reste intact. Envoie-le ou"
                          " efface-le, et ta réponse partira.",
+                "elsewhere": "Sa fenêtre montre un de ses agents, pas sa conversation. Ouvre-la et"
+                             " choisis « main » en bas : ta réponse partira ensuite.",
                 "busy": "Je ne reconnais pas l'invite dans sa fenêtre, donc je n'y écris rien."
                         " Ouvre la conversation pour regarder."}.get(got, "Nouvelle vérification."))
             self._unnote(s["num"])
@@ -1117,6 +1119,7 @@ def work_area(corner=None):
 FORMATS = ("fold", "compact", "bar", "wide")
 SIZES = {"fold": (344, 44), "compact": (344, 460), "bar": (430, 0),
          "moi": (1610, 846), "ent": (1780, 846)}
+NARROW = 1000                # a screen under this width gets the large format in one column
 
 
 def geometry(fmt, view, corner, area, scale=1.0):
@@ -1126,6 +1129,8 @@ def geometry(fmt, view, corner, area, scale=1.0):
     w, h = (int(v * scale) for v in SIZES[view if fmt == "wide" else fmt])
     if fmt == "bar":                     # the whole height: only its side can change
         return max(left, min(corner[0] if corner else right, right) - w), top, w, bottom - top
+    if fmt == "wide" and right - left < NARROW * scale:
+        h = bottom - top                 # one column: all the height helps
     w, h = min(w, right - left - 16), min(h, bottom - top - 16)
     x, y = (corner[0] - w, corner[1] - h) if corner else (right - 20 - w, bottom - 16 - h)
     return max(left + 8, min(x, right - 8 - w)), max(top + 8, min(y, bottom - 8 - h)), w, h
@@ -1136,7 +1141,7 @@ class Pane:
 
     def __init__(self, app, key, view):
         self.app, self.key, self.view, self.fmt = app, key, view, "compact"
-        self.window, self.placed = None, None
+        self.window, self.placed, self.screen = None, None, None
         self.corners = {}                # the side bar has its own place
 
     @property
@@ -1150,7 +1155,7 @@ class Pane:
 
     def _dragged(self):
         """Note where the operator left the window. True when it has moved."""
-        if not self.placed or _u.IsIconic(self.hwnd):
+        if not self.placed or _u.IsIconic(self.hwnd) or self._other_screen():
             return False
         now = self.rect()
         if now[:2] == self.placed[:2]:
@@ -1159,20 +1164,31 @@ class Pane:
         self.corners["bar" if self.fmt == "bar" else "free"] = now[0] + now[2], now[1] + now[3]
         return True
 
+    def _corner(self):
+        return self.corners.get("bar" if self.fmt == "bar" else "free")
+
+    def _other_screen(self):
+        """Has the screen itself changed, as when a remote desktop opens? Windows then moves
+        the window: that is not a drag, and the operator's own place is kept for later."""
+        return bool(self.screen) and work_area(self._corner()) != self.screen
+
     def settle(self):
         """After a drag: keep the place, and bring back what hangs out of the screen."""
         if _u.GetAsyncKeyState(1) < 0 or _u.GetAsyncKeyState(2) < 0:
             return                       # still in the operator's hand
-        if self._dragged():
+        if self.placed and not _u.IsIconic(self.hwnd) and self._other_screen():
+            self.place(self.fmt)
+        elif self._dragged():
             self.place(self.fmt)
             log("moved to %d, %d" % self.placed[:2])
 
     def place(self, fmt):
         self._dragged()
         self.fmt = fmt
-        corner = self.corners.get("bar" if fmt == "bar" else "free")
+        corner = self._corner()
+        self.screen = work_area(corner)
         scale = _u.GetDpiForWindow(self.hwnd) / 96 or 1
-        x, y, w, h = geometry(fmt, self.view, corner, work_area(corner), scale)
+        x, y, w, h = geometry(fmt, self.view, corner, self.screen, scale)
         front = wintypes.HWND(-1 if self.app.pinned(fmt) else -2)
         _u.SetWindowPos(self.hwnd, front, x, y, w, h, 0x50)      # shown, focus left alone
         self.placed = self.rect()
