@@ -114,6 +114,13 @@ class Merge(Base):
             self.assertFalse(self.merge(gh, **kw)["ok"])
             self.assertEqual(gh.calls, [])
 
+    def test_the_confirmation_names_the_work_left(self):
+        for got, says in ((None, "aucune copie"), ([], "tout est sur GitHub"),
+                          (["1 commit pas sur GitHub"], "ATTENTION : TRAVAIL PAS ENVOYÉ")):
+            with mock.patch("widget.left_behind", return_value=got):
+                self.merge(Gh(raw()))
+            self.assertIn(says, self.seen[0])
+
     def test_no_ci_is_said_in_the_question(self):
         self.merge(Gh(raw(statusCheckRollup=[])))
         self.assertIn("AUCUNE CI", self.seen[0])
@@ -212,6 +219,158 @@ class Places(Base):
         self.assertEqual([x["to_create"] for x in d["departments"]], [False, True, False])
         self.assertFalse(d["board"])
         json.dumps(d)
+
+    def agent(self, sid, title, status="repos", wait=60):
+        return {"session_id": sid, "title": title, "status": status, "wait_secs": wait,
+                "cwd": os.path.join("C:", "x")}
+
+    def lead(self, s, dept="atelier"):
+        d = [d for d in s.refresh()["departments"] if d["id"] == dept][0]
+        return d["lead"], d["to_create"]
+
+    def test_the_lead_is_an_open_agent_then_stays_named(self):
+        s = self.store(rules=[{"dept": "atelier", "words": ["atelier"]}])
+        self.assertEqual(self.lead(s), (None, True))
+        s.board = {"agents": [self.agent("1", "Chef Atelier"), self.agent("2", "Atelier bois"),
+                              self.agent("3", "Cheffe atelier")]}
+        self.assertEqual(self.lead(s), ({"name": "Chef Atelier", "sid": "1"}, False))
+        s.board["agents"].append(self.agent("4", "chef atelier 2", "travaille", 900))
+        self.assertEqual(self.lead(s)[0]["sid"], "4")            # the one at work
+        self.assertEqual(self.lead(s, "acquisition"), (None, False))
+        s.board = {"agents": []}                                 # closed, then restarted
+        self.assertEqual(self.lead(s), ({"name": "chef atelier 2", "sid": None}, False))
+        s = self.store(rules=[{"dept": "atelier", "words": ["atelier"]}])
+        self.assertEqual(self.lead(s), ({"name": "chef atelier 2", "sid": None}, False))
+
+    def session(self, sid, status):
+        with open(os.path.join(widget.SESSIONS, sid + ".json"), "w", encoding="utf-8") as f:
+            json.dump({"pid": 1, "sessionId": sid, "status": status}, f)
+        p = mock.patch.object(widget, "is_claude", lambda pid, start: True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def ask(self, sid, text):
+        with brain.connect() as c:
+            return brain.agent_question(c, text, text, sid, "Atelier", "", {})
+
+    def test_an_agent_that_waits_without_a_question_is_shown(self):
+        s = self.store()
+        self.ask("3", "On garde le bleu ?")
+        s.board = {"agents": [self.agent("1", "Un", "permission"), self.agent("2", "Deux", "decision"),
+                              self.agent("3", "Trois", "decision"), self.agent("4", "Quatre"),
+                              dict(self.agent("5", "Boss", "permission"), is_manager=True)]}
+        self.assertEqual([(a["sid"], a["boss"]) for a in s.refresh()["asks"]],
+                         [("5", True), ("1", False), ("2", False)])
+
+    def test_a_question_the_agent_left_behind(self):
+        s = self.store()
+        num = self.ask("3", "On garde le bleu ?")
+        for text, now, where in (("On garde le bleu ?", True, "questions"), ("", False, "questions"),
+                                 ("C'est fait.", False, "depassees")):
+            with mock.patch.object(s, "last_answer", return_value=(text, now)):
+                items = s.refresh()["items"]
+            self.assertEqual([x["num"] for x in items[where]], [num])
+        s.sends[num] = {"state": "sent", "note": "", "say": "Oui", "to": "Trois"}
+        with mock.patch.object(s, "last_answer", return_value=("C'est fait.", False)), \
+                mock.patch.object(s, "recover"):
+            self.assertEqual(len(s.refresh()["items"]["questions"]), 1)
+
+    def test_closed_agents(self):
+        old = os.path.join(self.dir, "t.jsonl")
+        with open(old, "w"):
+            pass
+        os.utime(old, (1000, 1000))
+        with open(os.path.join(self.dir, "reaper_registry.json"), "w", encoding="utf-8") as f:
+            json.dump([{"name": n, "session_id": i, "closed": c, "cwd": ""} for n, i, c in (
+                ("rouvert", "1", 5), ("fermé", "2", 5), ("fermé à la main", "3", None),
+                ("sur le tableau", "4", 5), ("démarre", None, None))], f)
+        self.session("1", "idle")
+        s = self.store()
+        s.board = {"agents": [self.agent("4", "autre nom")]}
+        with mock.patch("widget.transcript_of", lambda sid: old if sid == "3" else None):
+            self.assertEqual([(a["name"], a["closed"]) for a in s.refresh()["closed"]],
+                             [("fermé à la main", 1000), ("fermé", 5)])
+
+    def test_silent_work_is_work(self):
+        self.session("1", "busy")
+        s = self.store()
+        s.board = {"agents": [self.agent("1", "Un"), self.agent("2", "Deux")]}
+        self.assertEqual([a["status"] for a in s.refresh()["agents"]], ["travaille", "repos"])
+
+    def test_a_failed_reading_is_not_a_reading(self):
+        s = self.store()
+        with mock.patch("prs.fetch_all", side_effect=OSError("panne")):
+            s.read_prs()
+        got = s.refresh()
+        self.assertEqual((got["pr_at"], got["unread"], list(got["pr_error"])), (0, [REPO], [REPO]))
+        s.read_prs()
+        got = s.refresh()
+        self.assertEqual((got["pr_at"] > 0, got["unread"], got["pr_error"]), (True, [], {}))
+
+    def test_the_lead_that_waits_comes_first(self):
+        s = self.store(rules=[{"dept": "atelier", "words": ["atelier"]}])
+        s.board = {"agents": [self.agent("1", "Chef atelier", "permission"),
+                              self.agent("2", "Chef atelier 2", "travaille")]}
+        self.assertEqual(self.lead(s)[0]["sid"], "1")
+
+    def test_the_lead_of_the_whole_department_before_a_topic(self):
+        s = self.store(rules=[{"dept": "atelier", "words": ["atelier"]},
+                              {"dept": "atelier", "topic": "bois", "words": ["bois"]}])
+        topic = self.agent("1", "Chef-bois", "travaille")
+        s.board = {"agents": [topic]}
+        self.assertEqual(self.lead(s)[0], {"name": "Chef-bois", "sid": "1"})
+        s.board = {"agents": [topic, self.agent("2", "Chef : atelier")]}
+        self.assertEqual(self.lead(s)[0]["sid"], "2")
+
+    def test_a_corrected_rule_corrects_the_remembered_lead(self):
+        s = self.store(rules=[{"dept": "atelier", "words": ["ventes"]}])
+        s.board = {"agents": [self.agent("1", "Chef ventes")]}
+        self.assertEqual(self.lead(s)[0]["sid"], "1")
+        s = self.store(rules=[{"dept": "acquisition", "words": ["ventes"]}])
+        s.board = {"agents": []}
+        self.assertEqual(self.lead(s), (None, True))
+        self.assertEqual(self.lead(s, "acquisition")[0], {"name": "Chef ventes", "sid": None})
+
+    def test_a_lead_only_the_files_know(self):
+        with open(os.path.join(self.dir, "reaper_registry.json"), "w", encoding="utf-8") as f:
+            json.dump([{"name": "Chef atelier", "session_id": "9", "closed": 5, "cwd": ""}], f)
+        s = self.store(rules=[{"dept": "atelier", "words": ["atelier"]}])
+        self.assertEqual(self.lead(s), ({"name": "Chef atelier", "sid": None}, False))
+        for bad in ("{", "[1]", '{"atelier": 4}', '{"atelier": {"name": 4}}'):
+            with brain.connect() as c:
+                brain.set_meta(c, "brain:leads", bad)
+            self.assertEqual(self.lead(s)[0]["name"], "Chef atelier")
+
+    def test_work_left_on_this_pc(self):
+        def run(cwd, *a):
+            subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                           check=True, capture_output=True)
+        copy, side = os.path.join(self.dir, "copy"), os.path.join(self.dir, "side")
+        os.mkdir(copy)
+        run(copy, "init", "-b", "main")
+        run(copy, "remote", "add", "origin", "https://github.com/%s.git" % REPO)
+        for name in ("a.txt", "b.txt"):
+            with open(os.path.join(copy, name), "w") as f:
+                f.write("1")
+        run(copy, "add", ".")
+        run(copy, "commit", "-m", "one")
+        run(copy, "worktree", "add", "-b", "feat/x", side)
+        sha = widget.git(copy, "rev-parse", "HEAD")[1].strip()
+
+        def left(repo=REPO, branch="feat/x", sha=sha):
+            return widget.left_behind(repo, branch, sha, [self.dir, copy, side])
+        self.assertEqual(left(), [])
+        for other in (left(repo="x" + REPO), left(branch="absent"), left(sha="0" * 40)):
+            self.assertIsNone(other)
+        run(side, "commit", "--allow-empty", "-m", "two")
+        self.assertEqual(left(), ["1 commit pas sur GitHub"])
+        for name in ("a.txt", "b.txt"):
+            with open(os.path.join(side, name), "w") as f:
+                f.write("2")
+        self.assertEqual(left(), ["1 commit pas sur GitHub", "2 fichiers modifiés"])
+        with open(os.path.join(side, "c.txt"), "w") as f:
+            f.write("new")
+        self.assertEqual(left()[2:], ["1 nouveau fichier jamais ajouté à git"])
 
     def test_path_rules(self):
         rules = self.store().rules

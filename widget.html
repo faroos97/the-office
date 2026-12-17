@@ -26,7 +26,6 @@ button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid
 .grip .sp{flex:1;align-self:stretch;min-width:22px;display:flex;align-items:center;padding-left:10px;font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden}
 .ver{margin-left:9px;font-size:13px;font-weight:500;color:var(--ink2)}
 .ver.old{font-weight:800;color:var(--ask)}
-.ver:only-child{margin-left:0;letter-spacing:-.2px}
 .seg{display:flex;padding:2px;border-radius:7px;background:#DFE3DC}
 .seg button{height:27px;padding:0 9px;border:0;border-radius:5px;background:none;font-size:14px;font-weight:700}
 .seg button[aria-pressed=true]{background:var(--ink);color:#fff}
@@ -167,6 +166,12 @@ svg text.y{fill:#fff}
 .hub.un{border-style:dashed}
 .lab.n{width:104px;transform:translateX(-50%);white-space:normal;text-align:center;font-weight:600}
 .lab.n.hot{font-weight:800}
+/* Un département en marche : un triangle et un nombre, jamais la couleur seule */
+.run{display:inline-block;padding:2px 7px;border-radius:9px;background:var(--ink);color:#fff;font-size:13px;font-weight:700;line-height:1.2;white-space:nowrap}
+.run::before{content:"";display:inline-block;margin-right:5px;border:4px solid transparent;border-left:7px solid #fff;border-right:0}
+.scene .run{position:absolute;z-index:1;padding:2px 6px;box-shadow:0 0 0 2px var(--paper)}
+.scene .run.key{right:16px;bottom:7px;box-shadow:none}
+.nm .run{margin-left:8px;vertical-align:3px}
 .t{position:absolute;display:flex;flex-direction:column;justify-content:center;width:146px;min-height:42px;padding:2px 6px;border:0;border-radius:6px;background:none;font-size:14px;line-height:1.2;text-align:left}
 .t b{font-size:15px}
 .t.lft{text-align:right;align-items:flex-end}
@@ -227,7 +232,13 @@ function monday(){var d=new Date();d.setDate(d.getDate()+((8-d.getDay())%7||7));
 /* ---- les éléments ---- */
 function I(){return D.items;}
 function all(){var i=I();return i.questions.concat(i.blocages,i.echeances);}
-function item(n){return all().concat(I().plus_tard,I().decisions).filter(function(x){return x.num===+n;})[0];}
+function item(n){return all().concat(I().plus_tard,I().depassees,I().decisions).filter(function(x){return x.num===+n;})[0];}
+/* Un agent (ou l'orchestrateur) qui attend une réponse sans question dans la liste : une permission, ou pas de ligne ÉTAT. */
+function rK(a){return {key:"l:"+a.sid,t:a.boss?"Orchestrateur":a.title,m:rL(a).m+" "+ago(a.since),s:"?",y:true};}
+function rW(x){return x.num?rI(x):rK(x);}
+/* Ce que l'écran ne sait pas : jamais un zéro ou un « rien » à la place. */
+function alarm(){var p=Object.keys(D.pr_error).length;return !D.board&&p?"Pas à jour":!D.board?"Agents inconnus":p?"PR pas à jour":"";}
+function noPr(){return !D.unread.length?"Aucune PR ouverte.":Object.keys(D.pr_error).length?"GitHub n'a pas répondu : les PR sont inconnues.":"Lecture de GitHub en cours.";}
 function prOf(r,n){return D.prs.filter(function(p){return p.repo===r&&p.number===n;})[0];}
 function short(r){return r.split("/")[1];}
 function livePr(){return D.prs.filter(function(p){return !p.wait;});}
@@ -241,7 +252,7 @@ function ciTxt(p){var c=p.ci;return c.state==="ok"?"CI réussie":c.state==="ko"?
 function prMeta(p){return [ciTxt(p),p.draft?"brouillon":"",p.mergeable==="CONFLICTING"?"en conflit":""].filter(Boolean).join(", ");}
 function bad(p){return p.ci.state==="ko"||p.mergeable==="CONFLICTING";}
 function dots(L,max){return '<span class="dots" aria-hidden="true">'+L.slice(0,max||99).map(function(p){return '<i class="'+(p.ci.state==="ko"?"ko":p.ci.state==="ok"&&!p.draft?"":"no")+'"></i>';}).join("")+'</span>';}
-function bossTxt(){var b=D.boss;return b.status==="decision"||b.status==="permission"?["?","Attend ta réponse "+ago(b.since)]:b.status==="travaille"?["","Travaille"]:b.status?["","N'attend pas de réponse"]:["","Ouvert"];}
+function bossTxt(){var b=D.boss;return b.status==="decision"||b.status==="permission"?["?",rL(b).m+" "+ago(b.since)]:b.status?["",rL(b).m]:["","Ouvert, état inconnu"];}
 function orch(style){var b=D.boss,t=bossTxt(),at=' data-do="boss"'+(style?' style="'+style+'"':'');
  if(!b.here)return '<button class="orch start"'+at+(b.starting?" disabled":"")+'>'+(b.starting?"Ouverture en cours":"Démarrer l'orchestrateur")+'<small>'+(b.starting?"Sa fenêtre arrive":b.known?"Reprend la même conversation":"Aucune conversation connue")+'</small></button>';
  return '<button class="orch"'+at+'>Orchestrateur<small>'+(t[0]?'<span class="sig">'+t[0]+'</span>':'')+esc(t[1])+'</small><em>Ouvrir</em></button>';}
@@ -273,12 +284,12 @@ function rI(x){return {key:"q:"+x.num,t:x.text,m:"Q"+x.num+", "+itemMeta(x),s:KI
 function rP(p){return {key:"p:"+p.repo+"#"+p.number,t:short(p.repo)+" #"+p.number+" : "+p.title,m:prMeta(p)};}
 function rD(x){return {key:"q:"+x.num,t:x.text,past:1,m:(x.closed_by==="retire"?"Retiré":"Réglé")+" le "+day(x.closed)+(x.answer?" : "+x.answer:", sans réponse")};}
 function rA(a){return {key:"a:"+a.sid,t:a.name,m:a.said?(a.kind==="question"?"Demandait : ":a.kind==="pause"?"Attendait : ":"Fini : ")+a.said:"Fermé le "+day(a.closed)};}
-function rL(a){return {key:"l:"+a.sid,t:a.title,m:a.status==="travaille"?"Travaille":a.status==="decision"||a.status==="permission"?"Attend ta réponse":a.note==="fini"?"A fini":a.note?"En pause":"Au repos"};}
-function rLate(x){return {key:"q:"+x.num,t:x.text,m:"Revient le "+iso(x.remind)+hour(x.remind)};}
+function rL(a){return {key:"l:"+a.sid,t:a.title,m:a.status==="travaille"?"Travaille":a.status==="permission"?"Attend ta permission":a.status==="decision"?"Attend ta réponse":a.note==="fini"?"A fini":a.note?"En pause":"Ouvert, inactif"};}
+function rLate(x){return {key:"q:"+x.num,t:x.text,m:(x.due?(x.kind==="rencontre"?"Rencontre":"Échéance")+" le "+when(x)+(past(x)?", date passée":"")+". ":"")+"Revient le "+iso(x.remind)+hour(x.remind)};}
 function list(L,f,none){return L.length?'<ul class="rows">'+L.map(function(x){return '<li>'+row(f(x))+'</li>';}).join("")+'</ul>':'<p class="empty">'+none+'</p>';}
 function openBtn(sid,t,pri){return sid?'<button class="b'+(pri?" pri":"")+'" data-do="session" data-sid="'+esc(sid)+'">'+t+'</button>':"";}
-function lists(k){var i=I(),L={ques:["Questions",i.questions,rI],bloc:["Blocages",i.blocages,rI],ech:["Échéances et rencontres",i.echeances,rI],later:["Reportées",i.plus_tard,rLate],dec:["Historique, déjà réglé",i.decisions,rD],ag:["Agents fermés",D.closed,rA],pr:["PR ouvertes",livePr(),rP],prlater:["PR en attente",waitPr(),rP]}[k];
- return L?'<h3>'+L[0]+" ("+L[1].length+')</h3>'+list(L[1],L[2],"Rien ici pour le moment."):"";}
+function lists(k){var i=I(),L={ques:["Questions",D.asks.concat(i.questions),rW],bloc:["Blocages",i.blocages,rI],ech:["Échéances et rencontres",i.echeances,rI],later:["Reportées",i.plus_tard,rLate],gone:["Questions dépassées",i.depassees,rI],dec:["Historique, déjà réglé",i.decisions,rD],ag:["Agents fermés",D.closed,rA],pr:["PR ouvertes",livePr(),rP],prlater:["PR en attente",waitPr(),rP]}[k];
+ return L?'<h3>'+L[0]+" ("+L[1].length+')</h3>'+(k==="gone"?'<p class="meta">L\'agent a continué depuis : il n\'attend plus cette réponse. Retire-les, ou ouvre la conversation.</p>':"")+list(L[1],L[2],k==="pr"?noPr():"Rien ici pour le moment."):"";}
 function err(key){var e=errs[key];return e?'<div class="why" role="alert">'+esc(e.text)+(e.tech?'<details><summary>Détail technique</summary>'+esc(e.tech)+'</details>':"")+'</div>':"";}
 /* Répondre : le destinataire est écrit avant le clic, et l'état de l'envoi reste dans la fiche. */
 function answer(x){
@@ -289,7 +300,7 @@ function answer(x){
  if(x.said)h+='<details class="said" data-k="said'+n+'"'+(opened["said"+n]===false?"":" open")+'><summary>Sa dernière réponse</summary><div tabindex="0">'+bold(x.said)+'</div></details>';
  if(go)return h+'<div class="state"><b>'+(s.state==="waiting"?"En attente d'envoi à ":s.state==="typing"?"Envoi en cours à ":"Envoyée à ")+esc(s.to)+'</b><p>« '+esc(s.say)+' »</p><p class="meta">'+(s.state==="sent"?"J'attends de la voir dans sa conversation.":esc(s.note)||"Vérification de sa fenêtre.")+'</p>'+(s.state==="waiting"?'<button class="b" data-do="cancel"'+at+'>Annuler l\'envoi</button>':"")+'</div><p class="links">'+talk+'</p>';
  if(s&&s.state==="failed")h+='<div class="why" role="alert"><b>Pas envoyée.</b> '+esc(s.note)+' Ton texte est gardé.</div>';
- else if(x.draft&&!s)h+='<p class="warn">Ce texte n\'a pas été envoyé. Envoie-le, ou change-le.</p>';
+ else if(x.draft&&!s&&!x.moved)h+='<p class="warn">Ce texte n\'a pas été envoyé. Envoie-le, ou change-le.</p>';
  if(x.moved)return h+'<p class="warn">'+to+' est passé à autre chose depuis cette question. Le widget ne peut plus y répondre.</p>'+(v?'<p>Ton texte : « '+esc(v)+' »</p>':"")+err("q"+n)+'<div class="acts">'+late+'</div><p class="links">'+talk+'<br>'+off+'</p>';
  if(x.twins)h+='<p class="warn">Cette conversation est ouverte dans '+(x.twins+1)+' fenêtres. Ta réponse part seulement dans la plus récente. Ferme l\'autre toi-même.</p>';
  h+='<p class="to">'+(q?"Ta réponse part à : ":"Envoyé à : ")+'<b>'+to+'</b></p>';
@@ -308,27 +319,29 @@ function detail(key){
    x.cards.map(function(r,i){return refCard(r,i===0);}).join("")+
    answer(x);}
  if(k==="p"){x=v.split("#");x=prOf(x[0],+x[1]);return x?prCard(x,true):"";}
- if(k==="repo"){x=livePr().filter(function(p){return p.repo===v;});return '<h3>'+esc(short(v))+" : "+pl(x.length,"PR ouverte","PR ouvertes")+'</h3>'+(D.pr_error[v]?'<p class="why">GitHub n\'a pas répondu pour ce dépôt : '+esc(D.pr_error[v])+'</p>':"")+list(x,rP,"Aucune PR ouverte.");}
+ if(k==="repo"){x=livePr().filter(function(p){return p.repo===v;});return '<h3>'+esc(short(v))+" : "+pl(x.length,"PR ouverte","PR ouvertes")+'</h3>'+(D.pr_error[v]?'<p class="why">GitHub n\'a pas répondu pour ce dépôt : '+esc(D.pr_error[v])+'</p>':"")+list(x,rP,D.unread.indexOf(v)<0?"Aucune PR ouverte.":"PR inconnues pour ce dépôt.");}
  if(k==="a"){x=D.closed.filter(function(a){return a.sid===v;})[0];return x?'<p class="meta">Fenêtre fermée le '+day(x.closed)+'</p><h3>'+esc(x.name)+'</h3><p>'+(x.said?esc(rA(x).m):"Son dernier message ne dit pas où il en est.")+'</p><div class="acts">'+(x.alive?openBtn(x.sid,"Reprendre l'agent",1):"Sa conversation n'existe plus sur ce PC.")+'</div>':"";}
- if(k==="l"){x=D.agents.filter(function(a){return a.sid===v;})[0];return x?'<p class="meta">'+rL(x).m+'</p><h3>'+esc(x.title)+'</h3><p>'+esc(x.question||x.text)+'</p><div class="acts">'+openBtn(x.sid,"Ouvrir la conversation",1)+'</div>':"";}
+ if(k==="l"){x=D.agents.concat(D.asks).filter(function(a){return a.sid===v;})[0];return x?'<p class="meta">'+rL(x).m+'</p><h3>'+esc(x.boss?"Orchestrateur":x.title)+'</h3><p>'+esc(x.status==="permission"?"Il est arrêté sur une demande de permission. Elle se donne seulement dans sa fenêtre.":x.question||x.text)+'</p><div class="acts">'+openBtn(x.sid,"Ouvrir la conversation",1)+'</div>':"";}
  if(k==="d")return deptView(v);
  return "";}
 function deptView(v){var q=v.split("/"),d=depts(1).filter(function(x){return x.id===q[0];})[0],t;if(!d)return "";
- if(q[1]){t=d.topics.filter(function(x){return x.id===q[1];})[0];if(!t)return "";return '<button class="lnk" data-sel="d:'+esc(d.id)+'">'+esc(d.label)+'</button><h3>'+esc(t.label)+'</h3><p class="meta">Sujet de ce département, sans chef à lui.</p>'+deptLists(only(d,t.id));}
+ if(q[1]){t=d.topics.filter(function(x){return x.id===q[1];})[0];if(!t)return "";return '<button class="lnk" data-sel="d:'+esc(d.id)+'">'+esc(d.label)+'</button><h3>'+esc(t.label)+'</h3><p class="meta">Sujet de ce département.</p>'+deptLists(only(d,t.id));}
  return '<h3>'+esc(d.label)+'</h3>'+(d.id===UN?'<p>Aucune règle de dossier, de dépôt ou de nom ne rattache ces éléments à un seul département. Rien n\'est deviné.</p>':d.id===D.center?'<p>Les agents qui travaillent directement pour l\'orchestrateur.</p>':
- '<h4 id="chef">Chef</h4><p>'+(d.to_create?"Ce rôle n'existe pas encore. Il reste à créer.":"Au repos, démarre au besoin. Ce n'est pas une panne : l'orchestrateur ouvre un agent quand il y a du travail.")+'</p>')+
- (d.topics.length?'<h4>Sujets</h4><ul class="rows">'+d.topics.map(function(t){var o=only(d,t.id);return '<li>'+row({key:"d:"+d.id+"/"+t.id,t:t.label,m:(o.wait.length?o.wait.length+" à régler, ":"")+o.prs.length+" PR, "+pl(o.agents.length,"agent ouvert","agents ouverts")})+'</li>';}).join("")+'</ul>':"")+deptLists(d);}
-function only(d,t){var f=function(x){return x.topic===t;};return {wait:d.wait.filter(f),agents:d.agents.filter(f),prs:d.prs.filter(f),closed:d.closed.filter(f)};}
-function deptLists(d){return '<h4 id="att">Ce qui attend ('+d.wait.length+')</h4>'+list(d.wait,rI,"Rien n'attend.")+
- '<h4 id="agents">Agents ouverts'+(D.board?" ("+d.agents.length+")":"")+'</h4>'+(D.board?list(d.agents,rL,"Au repos. Un agent démarre au besoin."):'<p class="empty">Le tableau The Office ne répond pas.</p>')+
- '<h4 id="prs">PR ouvertes ('+d.prs.length+')</h4>'+list(d.prs,rP,"Aucune PR ouverte.")+(d.closed.length?'<h4>Agents fermés ('+d.closed.length+')</h4>'+list(d.closed,rA,""):"");}
+ '<h4 id="chef">Chef</h4>'+(d.boss?'<ul class="rows"><li>'+row({key:"l:"+d.boss.sid,t:d.lead.name,m:cap(chief(d)[1])})+'</li></ul>':'<p>'+(d.to_create?"Ce rôle n'existe pas encore. Il reste à créer.":d.lead&&!D.board?esc(d.lead.name)+". Le tableau The Office ne répond pas, son état est inconnu.":(d.lead?"<b>"+esc(d.lead.name)+"</b> : au":"Au")+" repos, aucune fenêtre ouverte. Il démarre au besoin. Ce n'est pas une panne : l'orchestrateur ouvre un agent quand il y a du travail.")+'</p>'))+
+ (d.topics.length?'<h4>Sujets</h4><ul class="rows">'+d.topics.map(function(t){var o=only(d,t.id);return '<li>'+row({key:"d:"+d.id+"/"+t.id,t:t.label,m:(o.wait.length+o.asks.length?o.wait.length+o.asks.length+" à régler, ":"")+o.prs.length+" PR, "+pl(o.agents.length,"agent ouvert","agents ouverts")})+'</li>';}).join("")+'</ul>':"")+deptLists(d);}
+function cap(t){return t.charAt(0).toUpperCase()+t.slice(1);}
+function only(d,t){var f=function(x){return x.topic===t;};return {wait:d.wait.filter(f),asks:d.asks.filter(f),agents:d.open.filter(f),prs:d.prs.filter(f),closed:d.closed.filter(f)};}
+function deptLists(d){return '<h4 id="att">Ce qui attend ('+(d.wait.length+d.asks.length)+')</h4>'+list(d.asks.concat(d.wait),rW,D.board?"Rien n'attend.":"Rien de noté. Le tableau The Office ne répond pas.")+
+ '<h4 id="agents">'+(d.boss?"Autres agents":"Agents")+' ouverts'+(D.board?" ("+d.agents.length+")":"")+'</h4>'+(D.board?list(d.agents,rL,"Aucun. Un agent démarre au besoin."):'<p class="empty">Le tableau The Office ne répond pas.</p>')+
+ '<h4 id="prs">PR ouvertes ('+d.prs.length+')</h4>'+list(d.prs,rP,noPr())+(d.closed.length?'<h4>Agents fermés ('+d.closed.length+')</h4>'+list(d.closed,rA,""):"");}
 
 /* ---- cadre ---- */
 /* La version qui tourne. « old » : les fichiers ont changé depuis l'ouverture de la fenêtre. */
-function vmark(){if(!ver)return "";var d=new Date(ver.at*1000),t=ver.at?day(ver.at)+", "+d.getHours()+" h "+("0"+d.getMinutes()).slice(-2):"inconnue";
- return '<span class="ver'+(old?" old":"")+' pywebview-drag-region" title="'+esc(old?"Une nouvelle version est installée. Ferme ce widget et rouvre-le pour l'avoir.":"Version "+(ver.id||"sans numéro")+" du "+t)+'">'+esc(old?"Ferme et rouvre":"v. "+t)+'</span>';}
-function grip(){var n=I().questions.length,b=I().blocages.length,R=" pywebview-drag-region",S=split?"":'<div class="seg pywebview-drag-region" role="group" aria-label="Vue"><button data-view="moi" aria-pressed="'+(view==="moi")+'">Moi</button><button data-view="ent" aria-pressed="'+(view==="ent")+'">Entreprise</button></div>';
- var txt=fmt==="fold"?old?"":(n||b?'<span class="sig pywebview-drag-region">'+(n+b)+'</span>&nbsp;'+(b?"à régler":"à répondre"):"Rien n'attend"):split?(view==="moi"?"Moi":"Entreprise"):"Second brain",jd=split?"join":"split",jt=split?"Réunir en une fenêtre":"Séparer en deux fenêtres";
+function vmark(){var A=D&&fmt==="compact"?alarm():"";if(A)return '<span class="ver old pywebview-drag-region" title="'+esc(warns())+'">'+A+'</span>';
+ if(!ver)return "";var d=new Date(ver.at*1000),t=ver.at?day(ver.at)+", "+d.getHours()+" h "+("0"+d.getMinutes()).slice(-2):"inconnue";
+ return '<span class="ver'+(old?" old":"")+' pywebview-drag-region" title="'+esc(old?"Une nouvelle version est installée. Ferme ce widget et rouvre-le pour l'avoir.":"Version "+(ver.id||"sans numéro")+" du "+t)+'">'+esc(old?fmt==="fold"?"↻":"Ferme et rouvre":"v. "+t)+'</span>';}
+function grip(){var n=I().questions.length+D.asks.length,A=alarm(),b=I().blocages.length,R=" pywebview-drag-region",S=split?"":'<div class="seg pywebview-drag-region" role="group" aria-label="Vue"><button data-view="moi" aria-pressed="'+(view==="moi")+'">Moi</button><button data-view="ent" aria-pressed="'+(view==="ent")+'">Entreprise</button></div>';
+ var txt=fmt==="fold"?(n||b?'<span class="sig pywebview-drag-region">'+(n+b)+(A?"+":"")+'</span>&nbsp;'+"à régler":A||"Rien n'attend"):split?(view==="moi"?"Moi":"Entreprise"):"Second brain",jd=split?"join":"split",jt=split?"Réunir en une fenêtre":"Séparer en deux fenêtres";
  var sp='<span class="sp pywebview-drag-region">',pt=pin?"Épinglé : toujours devant les autres fenêtres. Cliquer pour désépingler":"Épingler : garder devant les autres fenêtres",
   F=["fold","compact","bar","wide"].filter(function(k){return k!==fmt&&!(k==="bar"&&view==="ent")&&!(fmt==="fold"&&k!=="compact");}).map(function(k){return '<button class="ic" data-fmt="'+k+'" aria-label="'+FN[k]+'" title="'+FN[k]+'">'+ICO[k]+'</button>';}).join("")+
  (fmt==="fold"?"":'<button class="ic" data-do="'+jd+'" aria-label="'+jt+'" title="'+jt+'">'+ICO[jd]+'</button>'),
@@ -336,9 +349,10 @@ function grip(){var n=I().questions.length,b=I().blocages.length,R=" pywebview-d
   Q='<button class="ic" data-do="quit" aria-label="Fermer le widget" title="Fermer le widget">'+ICO.x+'</button>';
  if(fmt==="compact")return '<div class="grip two'+R+'"><div class="gr'+R+'">'+sp+txt+vmark()+'</span>'+P+Q+'</div><div class="gr'+R+'">'+S+sp+'</span>'+F+'</div></div>';
  return '<div class="grip'+R+'">'+S+sp+txt+(fmt==="wide"||fmt==="fold"&&old?vmark():"")+'</span>'+F+P+Q+'</div>';}
-function notes(){var e=Object.keys(D.pr_error),h="";if(!D.board)h+="Le tableau The Office ne répond pas : les agents ne sont pas à jour. ";if(e.length)h+="GitHub n'a pas répondu pour "+e.map(short).join(", ")+".";return h?'<p class="note">'+esc(h)+'</p>':"";}
+function notes(){var h=warns();return h?'<p class="note">'+esc(h)+'</p>':"";}
+function warns(){var e=Object.keys(D.pr_error),h="";if(!D.board)h+="Le tableau The Office ne répond pas : les agents ne sont pas à jour. ";if(e.length)h+="GitHub n'a pas répondu pour "+e.map(short).join(", ")+" : ses PR ne sont pas à jour.";return h;}
 function cols(w,h,inner){return notes()+'<div class="cols"><div class="scroll"><div class="stage" style="width:'+w+'px;height:'+h+'px">'+inner+'</div></div><aside class="side det">'+detail(sel[view])+
- '<p style="margin-top:20px">'+(I().plus_tard.length?'<button class="lnk" data-sel="list:later">Reportées ('+I().plus_tard.length+')</button><br>':"")+(waitPr().length?'<button class="lnk" data-sel="list:prlater">PR en attente ('+waitPr().length+')</button><br>':"")+'<button class="lnk" data-do="reload">Actualiser GitHub</button> <span class="meta">'+(D.pr_at?"lu il y a "+span(D.pr_at):"lecture en cours")+'</span><br><button class="lnk" data-do="phone">Téléphone</button></p></aside></div>';}
+ '<p style="margin-top:20px">'+(I().plus_tard.length?'<button class="lnk" data-sel="list:later">Reportées ('+I().plus_tard.length+')</button><br>':"")+(I().depassees.length?'<button class="lnk" data-sel="list:gone">Questions dépassées ('+I().depassees.length+')</button><br>':"")+(waitPr().length?'<button class="lnk" data-sel="list:prlater">PR en attente ('+waitPr().length+')</button><br>':"")+'<button class="lnk" data-do="reload">Actualiser GitHub</button> <span class="meta">'+(D.pr_at?"lu il y a "+span(D.pr_at):Object.keys(D.pr_error).length?"pas tout lu":"lecture en cours")+'</span><br><button class="lnk" data-do="phone">Téléphone</button></p></aside></div>';}
 /* ---- téléphone : le code n'est montré qu'ici, après un clic ---- */
 function phoneView(){var p=PH;if(!p)return '<h3>Téléphone</h3><p class="empty">Lecture…</p>';
  if(!p.set)return '<h3>Téléphone</h3><p>Le téléphone n\'est pas configuré sur ce PC. Ajoute « phone » dans second_brain.json, puis rouvre le widget.</p>';
@@ -350,13 +364,14 @@ function phoneView(){var p=PH;if(!p)return '<h3>Téléphone</h3><p class="empty"
 /* ---- MOI : l'arbre ---- */
 /* Une branche = une catégorie ; une feuille = un élément. `max` limite les feuilles, le reste est compté. */
 function cut(L,f,max,k){return L.length<=max?L.map(f):L.slice(0,max-1).map(f).concat([{key:"list:"+k,t:"+ "+pl(L.length-max+1,"autre"),m:"Voir la liste"}]);}
-function cats(w){var i=I(),q=i.questions.slice(0,5).map(rI),b,live=livePr(),more=i.questions.length-5;
+function cats(w){var i=I(),Q=D.asks.concat(i.questions),q=Q.slice(0,5).map(rW),b,live=livePr(),more=Q.length-5,E=cut(i.echeances,rI,w?3:99,"ech"),R=i.plus_tard.filter(function(x){return x.due;}).length;
+ if(R)E=E.concat([{key:"list:later",t:"+ "+pl(R,"reportée"),m:"Voir les dates"}]);
  if(more>0)q.push({key:"list:ques",t:"+ "+pl(more,"autre question","autres questions"),m:"Voir la liste"});
  b=cut(i.blocages,rI,w?3:99,"bloc");
- return {ques:{n:"Questions",hot:1,c:i.questions.length,L:q},bloc:{n:"Blocages",hot:1,c:i.blocages.length,L:b},
-  ech:{n:"Échéances",c:i.echeances.length,L:cut(i.echeances,rI,w?3:99,"ech")},
-  pr:{n:"PR ouvertes",c:live.length,L:D.repos.map(function(r){var P=live.filter(function(p){return p.repo===r;}),k=P.filter(function(p){return p.ci.state==="ko";}).length,c=P.filter(function(p){return p.mergeable==="CONFLICTING";}).length;
-   return {key:"repo:"+r,t:short(r)+", "+P.length,h:dots(P),m:D.pr_error[r]?"GitHub n'a pas répondu":[k?pl(k,"CI échouée","CI échouées"):"",c?pl(c,"conflit"):""].filter(Boolean).join(", ")};})},
+ return {ques:{n:"Questions",hot:1,c:Q.length,u:!D.board&&!Q.length,L:q},bloc:{n:"Blocages",hot:1,c:i.blocages.length,L:b},
+  ech:{n:"Échéances",c:i.echeances.length,R:R,L:E},
+  pr:{n:"PR ouvertes",c:live.length,u:D.unread.length,L:D.repos.map(function(r){var P=live.filter(function(p){return p.repo===r;}),k=P.filter(function(p){return p.ci.state==="ko";}).length,c=P.filter(function(p){return p.mergeable==="CONFLICTING";}).length;
+   return {key:"repo:"+r,t:short(r)+", "+P.length,h:dots(P),m:D.unread.indexOf(r)>=0?"PR inconnues":D.pr_error[r]?"GitHub n'a pas répondu":[k?pl(k,"CI échouée","CI échouées"):"",c?pl(c,"conflit"):""].filter(Boolean).join(", ")};})},
   dec:{n:"Historique, déjà réglé",c:i.decisions.length,L:cut(i.decisions,rD,w?3:99,"dec")},
   ag:{n:"Agents fermés",c:D.closed.length,L:cut(D.closed,rA,w?Math.max(1,10-q.length-b.length):99,"ag")}};}
 function limb(d,hot){return hot?'<path class="hot1" d="'+d+'"/><path class="hot2" d="'+d+'"/>':'<path class="calm" d="'+d+'"/>';}
@@ -368,12 +383,13 @@ function moiCompact(){
   for(var i=0;i<n;i++){var t=n===1?1:i/(n-1),x=p[0]+(p[2]-p[0])*t,y=p[1]+(p[3]-p[1])*t;x+=(i%2?1:-1)*(h?16:9);
    svg+='<circle class="'+(h?"doth":k==="pr"?"dotk":"dotc")+'" r="'+(h?10:k==="ech"?7:4.5)+'" cx="'+x.toFixed(1)+'" cy="'+y.toFixed(1)+'"/>';if(h)svg+='<text class="y" font-size="13" x="'+x.toFixed(1)+'" y="'+(y+4.5).toFixed(1)+'">'+(k==="ques"?"?":"!")+'</text>';}});
  var q=C.ques.c,b=C.bloc.c;
- lab='<span class="lab'+(q?"":" c")+'" style="left:16px;top:6px">'+(q?'<b>'+q+'</b>question'+(q>1?"s":""):"Aucune question")+'</span>'+(b?'<span class="lab" style="left:16px;top:162px"><b>'+b+'</b>blocage'+(b>1?"s":"")+'</span>':"")+
- '<span class="lab c" style="left:216px;top:46px">'+pl(C.ech.c,"échéance")+'</span><span class="lab c" style="left:278px;top:96px">'+C.pr.c+' PR</span>';
+ lab='<span class="lab'+(q?"":" c")+'" style="left:16px;top:6px">'+(q?'<b>'+q+'</b>question'+(q>1?"s":""):D.board?"Aucune question":"Questions ?")+'</span>'+(b?'<span class="lab" style="left:16px;top:162px"><b>'+b+'</b>blocage'+(b>1?"s":"")+'</span>':"")+
+ '<span class="lab c" style="left:216px;top:46px">'+(!C.ech.c&&C.ech.R?pl(C.ech.R,"échéance")+"<br>"+(C.ech.R>1?"reportées":"reportée"):pl(C.ech.c,"échéance"))+'</span><span class="lab c" style="left:278px;top:96px">'+(D.unread.length?'PR ?':C.pr.c+' PR')+'</span>';
  return '<button class="scene" data-fmt="wide" aria-label="Ouvrir le grand format : '+pl(q,"question")+", "+pl(b,"blocage")+'"><svg width="316" height="282" aria-hidden="true"><path class="trunk" d="M151 282 C155 232 157.500 190 158.800 140 L161.200 140 C162.500 190 165 232 169 282 Z"/>'+svg+'</svg>'+lab+'</button>'+orch();}
 function moiBar(){var C=cats(),s=sel.moi,h="";
  ["ques","bloc","ech","pr","ag","dec"].forEach(function(k){var c=C[k],o=isHot(c)||unfold[k];
-  h+='<section data-cat="'+k+'"'+(isHot(c)?" data-hot":"")+'><h2>'+(isHot(c)?c.n+" ("+c.c+")":'<button data-unfold="'+k+'" aria-expanded="'+!!o+'">'+c.n+" ("+c.c+')</button>')+'</h2>'+(o?c.L.map(function(r){return row(r,"","",s===r.key)+(s===r.key?'<div class="det">'+detail(r.key)+'</div>':"");}).join(""):"")+'</section>';});
+  h+='<section data-cat="'+k+'"'+(isHot(c)?" data-hot":"")+'><h2>'+(isHot(c)?c.n+" ("+c.c+")":'<button data-unfold="'+k+'" aria-expanded="'+!!o+'">'+c.n+" ("+(c.u?"?":c.c)+')</button>')+'</h2>'+(o?c.L.map(function(r){return row(r,"","",s===r.key)+(s===r.key?'<div class="det">'+detail(r.key)+'</div>':"");}).join(""):"")+'</section>';});
+ if(I().depassees.length)h+='<section data-cat="gone"><h2><button data-unfold="gone" aria-expanded="'+!!unfold.gone+'">Questions dépassées ('+I().depassees.length+')</button></h2>'+(unfold.gone?I().depassees.map(function(x){var r=rI(x);return row(r,"","",s===r.key)+(s===r.key?'<div class="det">'+detail(r.key)+'</div>':"");}).join(""):"")+'</section>';
  if(I().plus_tard.length)h+='<section data-cat="later"><h2><button data-unfold="later" aria-expanded="'+!!unfold.later+'">Reportées ('+I().plus_tard.length+')</button></h2>'+(unfold.later?I().plus_tard.map(function(x){var r=rLate(x);return row(r,"","",s===r.key)+(s===r.key?'<div class="det">'+detail(r.key)+'</div>':"");}).join(""):"")+'</section>';
  return notes()+'<div class="scroll"><div class="tree"><svg id="bs" aria-hidden="true"></svg>'+h+'<div class="foot">'+orch()+'</div></div></div>';}
 function barLines(){var inn=$(".bar .tree"),s=$("#bs"),T=inn.getBoundingClientRect(),H=inn.scrollHeight,C=cats(),svg="",L="";
@@ -390,7 +406,7 @@ function moiWide(){
  [["ques",-1,120],["bloc",-1,165],["ag",-1,135],["ech",1,120],["pr",1,165],["dec",1,135]].forEach(function(p){
   var c=C[p[0]],s=p[1],n=c.L.length,y=Y[s],hot=isHot(c),lx=X+s*p[2],top=y+14,first=y+54,last=first+Math.max(0,n-1)*R,J=Math.min(last+78,672),tipx=lx+s*4*n;top0=Math.min(top0,J);
   svg+=limb("M"+X+" "+J+" C"+X+" "+(J-(J-last)*.7)+" "+lx+" "+(last+(J-last)*.65)+" "+lx+" "+(last+8)+" Q"+lx+" "+((last+top)/2)+" "+tipx+" "+top,hot);
-  h+='<h2 style="top:'+y+'px;'+(s<0?"right:"+(W-tipx+18):"left:"+(tipx+18))+'px">'+(hot?"<mark>"+c.c+"</mark>":"")+'<button data-sel="list:'+p[0]+'">'+c.n+(hot?"":" ("+c.c+")")+'</button></h2>';
+  h+='<h2 style="top:'+y+'px;'+(s<0?"right:"+(W-tipx+18):"left:"+(tipx+18))+'px">'+(hot?"<mark>"+c.c+"</mark>":"")+'<button data-sel="list:'+p[0]+'">'+c.n+(hot?"":" ("+(c.u?"?":c.c)+")")+'</button></h2>';
   c.L.forEach(function(r,i){var yy=first+i*R,t=(last+8-yy)/(last+8-top),x=lx+(tipx-lx)*t*t,on=s0===r.key;
    h+=leaf(r,x,yy,on)+row(r,s<0?"lft":"","top:"+(yy-22)+"px;"+(s<0?"right:"+(W-x+20).toFixed(0):"left:"+(x+20).toFixed(0))+"px",on);});
   Y[s]=last+50;});
@@ -399,7 +415,16 @@ function moiWide(){
 /* ---- ENTREPRISE : les neurones ---- */
 /* Le centre (l'état-major) et « Non classé » ne sont pas des départements : depts() les laisse de côté, depts(1) les donne tous. */
 function depts(every){return D.departments.concat([{id:UN,label:"Non classé",topics:[]}]).filter(function(d){return every||(d.id!==UN&&d.id!==D.center);}).map(function(d){var f=function(x){return x.dept===d.id;};
- return {id:d.id,label:d.label,to_create:d.to_create,topics:d.topics,wait:all().filter(f),agents:D.agents.filter(f),prs:livePr().filter(f),closed:D.closed.filter(f)};});}
+ var A=D.agents.filter(f),b=d.lead&&d.id!==D.center?A.filter(function(a){return a.sid===d.lead.sid;})[0]:null;
+ return {id:d.id,label:d.label,to_create:d.to_create,topics:d.topics,lead:d.lead,boss:b,agents:A.filter(function(a){return a!==b;}),open:A,run:A.filter(works).length,asks:D.asks.filter(function(a){return !a.boss&&f(a);}),wait:all().filter(f),prs:livePr().filter(f),closed:D.closed.filter(f)};});}
+function waits(a){return a.status==="decision"||a.status==="permission";}
+function works(a){return a.status==="travaille";}
+function runs(d){return d.run?'<span class="run">'+d.run+' au travail</span>':"";}
+/* Le chef : [son nom, où il en est]. The Office ne sait pas qui a lancé qui : on dit que des agents travaillent, pas qu'il les attend. */
+function chief(d){if(!d.lead)return d.to_create?["Chef à créer","rôle jamais créé"]:["Chef au repos","démarre au besoin"];
+ if(!D.board)return [d.lead.name,"état inconnu"];
+ if(!d.boss)return [d.lead.name,"au repos"];
+ var s=rL(d.boss).m;return [d.lead.name,waits(d.boss)||works(d.boss)?s.toLowerCase():s.toLowerCase()+(d.agents.some(works)?", agents au travail":"")];}
 function one(id){return depts(1).filter(function(d){return d.id===id;})[0];}
 /* Un trait qui s'amincit, comme un vrai prolongement */
 function taper(x0,y0,cx,cy,x1,y1,w0,w1){var a=[],b=[],n=18;for(var i=0;i<=n;i++){var t=i/n,u=1-t,x=u*u*x0+2*u*t*cx+t*t*x1,y=u*u*y0+2*u*t*cy+t*t*y1,dx=2*u*(cx-x0)+2*t*(x1-cx),dy=2*u*(cy-y0)+2*t*(y1-cy),l=Math.hypot(dx,dy)||1,w=(w0*Math.pow(u,1.6)+w1)/2;
@@ -409,36 +434,36 @@ function ring(n,X,Y){var P=[[1,0],[2,0],[2,1],[2,2],[1,2],[0,2],[0,1],[0,0]],o=[
  for(i=0;i<n;i++){a=-Math.PI/2+i*2*Math.PI/n;o.push([X[1]+Math.cos(a)*(X[2]-X[1]),Y[1]+Math.sin(a)*(Y[2]-Y[1])]);}return o;}
 function kinds(L){return ["question","blocage","echeance","rencontre"].map(function(k){var n=L.filter(function(x){return x.kind===k;}).length;return n?pl(n,KIND[k][0].toLowerCase()):"";}).filter(Boolean).join(", ");}
 function entCompact(){
- var L=depts(),U=one(UN),cx=160,cy=138,P=ring(L.length,[46,160,274],[58,138,216]),svg="",t="",lab="",un=[U.wait.length?U.wait.length+" à régler":"",U.prs.length?U.prs.length+" PR":""].filter(Boolean).join(", ");
- L.forEach(function(d,i){var p=P[i],n=d.wait.length,r=n?14:8,dx=p[0]-cx,dy=p[1]-cy,up=p[1]<cy-30;
+ var L=depts(),U=one(UN),cx=160,cy=138,P=ring(L.length,[46,160,274],[58,138,216]),svg="",t="",lab="",go=0,un=[U.wait.length+U.asks.length?U.wait.length+U.asks.length+" à régler":"",U.prs.length?U.prs.length+" PR":""].filter(Boolean).join(", ");
+ L.forEach(function(d,i){var p=P[i],n=d.wait.length+d.asks.length,r=n?14:8,dx=p[0]-cx,dy=p[1]-cy,up=p[1]<cy-30;
   svg+='<path class="ax" d="'+taper(p[0],p[1],cx+dx*.6-dy*.12,cy+dy*.6+dx*.12,cx,cy,n?9:7,1.8)+'"/>';
   for(var a=0;a<5;a++){var an=Math.atan2(dy,dx)+(a-2)*.6,r2=r+8+(a%2)*3;svg+='<path class="ax" d="'+taper(p[0],p[1],p[0]+Math.cos(an+.15)*r2*.6,p[1]+Math.sin(an+.15)*r2*.6,p[0]+Math.cos(an)*r2,p[1]+Math.sin(an)*r2,7,1)+'"/>';}
   t+='<circle class="soma'+(n?" y":"")+'" r="'+r+'" cx="'+p[0]+'" cy="'+p[1]+'"/>'+(n?'<circle class="halo" r="'+(r+3.5)+'" cx="'+p[0]+'" cy="'+p[1]+'"/><text class="y" x="'+p[0]+'" y="'+(p[1]+6)+'" font-size="17">'+n+'</text>':"");
-  lab+='<span class="lab c n'+(n?" hot":"")+(up?" up":"")+'" style="left:'+(p[0]+12)+'px;'+(up?"bottom:calc(100% - "+(p[1]-r-9)+"px)":"top:"+(p[1]+r+9)+"px")+'">'+esc(d.label)+'</span>';});
- return '<button class="scene" data-fmt="wide" aria-label="Ouvrir le grand format de l\'entreprise, '+pl(all().length,"élément")+' en attente"><svg width="316" height="290" aria-hidden="true">'+svg+'<circle class="core" r="20" cx="160" cy="138"/>'+t+'</svg>'+lab+(un?'<span class="lab c" style="left:16px;bottom:7px">Non classé : '+un+'</span>':"")+'</button>'+orch();}
+  lab+='<span class="lab c n'+(n?" hot":"")+(up?" up":"")+'" style="left:'+(p[0]+12)+'px;'+(up?"bottom:calc(100% - "+(p[1]-r-9)+"px)":"top:"+(p[1]+r+9)+"px")+'">'+esc(d.label)+'</span>'+(d.run?'<span class="run" style="left:'+(p[0]>200?p[0]-r-5:p[0]+r+5)+'px;top:'+(p[1]-10)+'px'+(p[0]>200?";transform:translateX(-100%)":"")+'">'+d.run+'</span>':"");if(d.run)go+=d.run;});
+ return '<button class="scene" data-fmt="wide" aria-label="Ouvrir le grand format de l\'entreprise, '+pl(all().length+D.asks.length,"élément")+' en attente, '+pl(L.reduce(function(n,d){return n+d.run;},0),"agent")+' au travail"><svg width="316" height="290" aria-hidden="true">'+svg+'<circle class="core" r="20" cx="160" cy="138"/>'+t+'</svg>'+lab+(un?'<span class="lab c" style="left:16px;bottom:7px">Non classé : '+un+'</span>':"")+(go?'<span class="run key">au travail</span>':"")+'</button>'+orch();}
 function entWide(){
  var L=depts(),W=1320,cx=660,cy=388,X=[220,660,1100],P=ring(L.length,X,[152,388,640]),ax="",so="",h="",cur=sel.ent.slice(2).split("/")[0],C=one(D.center),U=one(UN);
- L.forEach(function(d,i){var x=P[i][0],y=P[i][1],r=28,n=d.wait.length,on=cur===d.id,side=Math.abs(y-cy)<60,up=y<cy;
+ L.forEach(function(d,i){var x=P[i][0],y=P[i][1],r=28,n=d.wait.length+d.asks.length,on=cur===d.id,side=Math.abs(y-cy)<60,up=y<cy;
   ax+='<path class="ax'+(on?" on":"")+'" d="'+taper(x,y,x,side?cy:y+(up?130:-130),cx,cy,on?22:17,on?7:3.5)+'"/>';
-  var wk=d.agents.filter(function(a){return a.status==="travaille";}).length,
-  E=[[-1,-1,"chef",d.to_create?"Chef à créer":"Chef au repos",d.to_create?"rôle jamais créé":"démarre au besoin"],
-   [1,-1,"agents",!D.board?"Agents inconnus":d.agents.length?pl(d.agents.length,"agent ouvert","agents ouverts"):"Agents au repos",!D.board?"":d.agents.length?(wk?wk+" au travail":"au repos"):d.closed.length?pl(d.closed.length,"fermé"):"démarrent au besoin"],
-   [-1,1,"att",n?pl(n,"chose")+" à régler":"Rien n'attend",n?kinds(d.wait):""],
-   [1,1,"prs",d.prs.length?d.prs.length+" PR":"Aucune PR",""]];
+  var wk=d.agents.filter(works).length,wt=d.agents.filter(waits).length,ch=chief(d),
+  E=[[-1,-1,"chef",ch[0],ch[1]],
+   [1,-1,"agents",!D.board?"Agents inconnus":d.agents.length?pl(d.agents.length,"agent ouvert","agents ouverts"):d.boss?"Aucun autre agent":"Aucun agent",!D.board?"":d.agents.length?([wt?wt+(wt>1?" t'attendent":" t'attend"):"",wk?wk+" au travail":""].filter(Boolean).join(", ")||"aucun au travail"):d.closed.length?pl(d.closed.length,"fermé"):"démarre au besoin"],
+   [-1,1,"att",n?pl(n,"chose")+" à régler":D.board?"Rien n'attend":"Rien de noté",n?[kinds(d.wait),d.asks.length?pl(d.asks.length,"agent arrêté","agents arrêtés"):""].filter(Boolean).join(", "):""],
+   [1,1,"prs",d.prs.length?d.prs.length+" PR":D.unread.length?"PR inconnues":"Aucune PR",""]];
   E.forEach(function(e){var px=x+e[0]*64,py=y+e[1]*32,hotEnd=e[2]==="att"&&n;
    ax+='<path class="ax" d="'+taper(x+e[0]*8,y+e[1]*4,x+e[0]*42,y+e[1]*10,px,py,14,1.8)+'"/>';so+='<circle class="'+(hotEnd?"doth":e[2]==="chef"&&d.to_create?"dotc":"dotk")+'" r="'+(hotEnd?8:5)+'" cx="'+px+'" cy="'+py+'"/>';
    h+='<button class="t'+(e[0]<0?" lft":"")+(hotEnd?" w":"")+'" data-sel="d:'+esc(d.id)+'" data-at="'+e[2]+'" style="top:'+(py-21)+'px;'+(e[0]<0?"right:"+(W-px+11):"left:"+(px+11))+'px"><b>'+esc(e[3])+'</b>'+(e[2]==="prs"&&d.prs.length?dots(d.prs,10):esc(e[4]))+'</button>';});
   so+='<circle class="soma'+(n?" y":"")+'" r="'+r+'" cx="'+x+'" cy="'+y+'"/>'+(n?'<circle class="halo" r="'+(r+5)+'" cx="'+x+'" cy="'+y+'"/>':"")+'<text'+(n?' class="y"':"")+' x="'+x+'" y="'+(y+9)+'" font-size="25">'+n+'</text>';
   var T=d.topics.length;
-  h+='<div class="nm" style="left:'+x+'px;top:'+(up||side?y-(T?112:84):y+56)+'px"><h2><button data-sel="d:'+esc(d.id)+'">'+esc(d.label)+'</button></h2>'+(T?'<p>'+d.topics.map(function(t){var w=only(d,t.id).wait.length;return '<button class="tp'+(sel.ent==="d:"+d.id+"/"+t.id?" on":"")+'" data-sel="d:'+esc(d.id)+"/"+esc(t.id)+'">'+esc(t.label)+(w?' <mark>'+w+'</mark>':"")+'</button>';}).join("")+'</p>':"")+'</div>';});
- if(C)h+='<button class="hub" style="top:'+(cy-66)+'px" data-sel="d:'+esc(C.id)+'">État-major : '+(!D.board?"agents inconnus":C.agents.length?pl(C.agents.length,"agent ouvert","agents ouverts"):"au repos, démarre au besoin")+'</button>';
- if(U.wait.length+U.prs.length+U.agents.length)h+='<button class="hub un" style="top:'+(cy+40)+'px" data-sel="d:'+UN+'">Non classé : '+[U.wait.length?U.wait.length+" à régler":"",U.prs.length?U.prs.length+" PR":"",U.agents.length?pl(U.agents.length,"agent"):""].filter(Boolean).join(", ")+'</button>';
+  h+='<div class="nm" style="left:'+x+'px;top:'+(up||side?y-(T?112:84):y+56)+'px"><h2><button data-sel="d:'+esc(d.id)+'">'+esc(d.label)+'</button>'+runs(d)+'</h2>'+(T?'<p>'+d.topics.map(function(t){var w=only(d,t.id);w=w.wait.length+w.asks.length;return '<button class="tp'+(sel.ent==="d:"+d.id+"/"+t.id?" on":"")+'" data-sel="d:'+esc(d.id)+"/"+esc(t.id)+'">'+esc(t.label)+(w?' <mark>'+w+'</mark>':"")+'</button>';}).join("")+'</p>':"")+'</div>';});
+ if(C)h+='<button class="hub" style="top:'+(cy-66)+'px" data-sel="d:'+esc(C.id)+'">État-major : '+(!D.board?"agents inconnus":C.agents.length?pl(C.agents.length,"agent ouvert","agents ouverts"):"aucun agent ouvert")+'</button>';
+ if(U.wait.length+U.asks.length+U.prs.length+U.agents.length)h+='<button class="hub un" style="top:'+(cy+40)+'px" data-sel="d:'+UN+'">Non classé : '+[U.wait.length+U.asks.length?U.wait.length+U.asks.length+" à régler":"",U.prs.length?U.prs.length+" PR":"",U.agents.length?pl(U.agents.length,"agent"):""].filter(Boolean).join(", ")+'</button>';
  return cols(W,772,'<svg width="1320" height="772" aria-hidden="true">'+ax+so+'</svg>'+h+orch("left:490px;top:355px;width:340px;border-radius:33px"));}
 
 /* ---- dessin ---- */
 function pick(){var s=sel[view];
- if(view==="moi"){if(!s||!detail(s)){var i=I(),n=i.questions[0]||i.blocages[0]||i.echeances[0];sel.moi=fmt==="bar"?"":n?"q:"+n.num:"list:dec";}}
- else if(!s||!detail(s)){var L=depts();sel.ent="d:"+(L.filter(function(d){return d.wait.length;})[0]||L[0]||one(UN)).id;}}
+ if(view==="moi"){if(!s||!detail(s)){var i=I(),n=D.asks[0]||i.questions[0]||i.blocages[0]||i.echeances[0];sel.moi=fmt==="bar"?"":n?rW(n).key:"list:dec";}}
+ else if(!s||!detail(s)){var L=depts();sel.ent="d:"+(L.filter(function(d){return d.wait.length+d.asks.length;})[0]||L[0]||one(UN)).id;}}
 function draw(top){
  if(!D){$("#w").innerHTML='<div class="grip pywebview-drag-region"><span class="sp pywebview-drag-region">Second brain</span></div><p class="empty" style="padding:14px">Lecture des données…</p>';return;}
  pick();
