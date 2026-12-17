@@ -588,7 +588,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
         null -> if (me) (if (to) "Revenir à l'arbre" else "L'arbre") else if (to) "Revenir au cerveau" else "Le cerveau"
         "prs" -> if (to) "Revenir aux PR" else "Les PR"
         "ech" -> if (to) "Revenir aux échéances" else "Échéances"
-        "att" -> if (to) "Revenir" else "Ce qui t'attend"
+        "att" -> if (to) "Revenir à ce qui t'attend" else "Ce qui t'attend"
         else -> if (l.startsWith("dep:")) (if (to) "Revenir à " else "") + f.name(l.drop(4)).short else "Retour"
     }
 
