@@ -182,7 +182,14 @@ class Questions(Base):
                            ("voir ~/Documents/x", "voir [masqué]"),
                            ("voir %USERPROFILE%\\Documents ok", "voir [masqué] ok"),
                            ("voir %userprofile%/x", "voir [masqué]"),
-                           ("voir \\\\PC-BOB\\partage\\x.txt", "voir [masqué]")):
+                           ("voir \\\\PC-BOB\\partage\\x.txt", "voir [masqué]"),
+                           ("IP fd7a:115c:a1e0::1234:abcd ici", "IP [masqué] ici"),
+                           ("lien fe80::1c2b:3d4e%eth0 ici", "lien [masqué] ici"),
+                           ("IP 2001:0db8:0000:0000:0000:ff00:0042:8329 ici", "IP [masqué] ici"),
+                           ("sur [fd7a:115c:a1e0::5]:8445", "sur [[masqué]]:8445"),
+                           ("ssh bob@PC-BOB ici", "ssh [masqué] ici"),
+                           ("voir C:%5CUsers%5Cbob%5Cx", "voir [masqué]"),
+                           ("voir C:/Documents and Settings/bob/x", "voir [masqué]")):
             self.assertEqual(brain.hide(text), want)
         # an address in an agent's paragraph does not reach the phone as the context
         why = brain.context("Le site est prêt, écris à jean.dupont@exemple.com si besoin.\n\n"
@@ -192,7 +199,8 @@ class Questions(Base):
     def test_words_that_only_look_like_keys(self):
         for text in ("lancer le re-déploiement", "le re-référencement du site", "version 2.0 du site",
                      "Remis le 2026-12-18 14:30", "environ ~20 minutes", "à 50 % fait",
-                     "voir https://exemple.com/a/b"):
+                     "voir https://exemple.com/a/b", "à 14:30:45 pile", "le ratio 3:2",
+                     "std::vector", "ébauche:: fin"):
             self.assertEqual(brain.hide(text), text)
         self.assertEqual(brain.hide("clé re_AbCdEf123456789 fin"), "clé [masqué] fin")
 

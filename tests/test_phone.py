@@ -236,7 +236,8 @@ class Context(Phone):
     def test_no_private_address_reaches_the_phone(self):
         shown = ("https://PC-BOB.TAIL1234.TS.NET:443/v1", "c:\\users\\bob\\x", "C:/USERS/bob/projet",
                  "~/Documents/x", "%USERPROFILE%\\Documents", "\\\\PC-BOB\\partage", "bob@exemple.com",
-                 "100.64.12.7")
+                 "100.64.12.7", "fd7a:115c:a1e0::1234:abcd", "fe80::1c2b:3d4e", "bob@PC-BOB",
+                 "C:%5CUsers%5Cbob", "C:/Documents and Settings/bob")
         with brain.connect() as c:
             c.execute("UPDATE brain_items SET text=?, detail=? WHERE num=?",
                       ("On copie dans %s ?" % shown[0], " ".join(shown[1:]), self.q))
@@ -246,7 +247,7 @@ class Context(Phone):
             told = json.dumps(got, ensure_ascii=False)
             for x in shown:
                 self.assertNotIn(x, told)
-            for x in ("TS.NET", "USERS", "Documents", "PC-BOB", "partage"):
+            for x in ("TS.NET", "USERS", "Documents", "PC-BOB", "partage", "115c", "fe80", "%5C"):
                 self.assertNotIn(x, told)
         self.assertIn("[masqué]", self.card()["text"])
 
