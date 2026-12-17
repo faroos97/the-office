@@ -116,7 +116,8 @@ def version(run=subprocess.run):
 def git(cwd, *args):
     """(exit code, output) of a git command that only reads. Never raises."""
     try:
-        r = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True,
+        r = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false",
+                            "-C", cwd, *args], capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=10, creationflags=_HIDDEN)
         return r.returncode, r.stdout or ""
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -124,11 +125,13 @@ def git(cwd, *args):
 
 
 def left_behind(repo, branch, sha, places, git=git):
-    """What this PC still has for a pull request and GitHub does not: None when no copy of
-    the repository with that branch is found near `places`, else a list, empty when nothing
-    is left. Commits made after `sha` on the branch, and files changed or never added in
-    its folder (what git ignores does not count)."""
-    out, found, seen = [], False, set()
+    """(left, sure): what this PC still has for a pull request and GitHub does not. `left`
+    is None when no copy of the repository with that branch is found near `places`, else a
+    list: commits made after `sha` on the branch, files changed or never added in its folder
+    (what git ignores does not count). `sure` is False when a copy could not be compared, so
+    an empty list is then no proof."""
+    out, found, sure, seen = [], False, True, set()
+    ref = "refs/heads/" + branch
     for place in places:
         code, url = git(place, "remote", "get-url", "origin")
         if code or not re.search(r"[/:]%s(\.git)?/?$" % re.escape(repo), url.strip(), re.I):
@@ -137,27 +140,42 @@ def left_behind(repo, branch, sha, places, git=git):
         if code or common in seen:
             continue
         seen.add(common)
-        if git(place, "rev-parse", "--verify", "-q", "refs/heads/" + branch)[0]:
-            continue
-        code, n = git(place, "rev-list", "--count", "%s..refs/heads/%s" % (sha, branch))
-        if code:                                   # this copy never saw the version shown
+        if git(place, "rev-parse", "--verify", "-q", ref)[0]:
             continue
         found = True
-        if int(n or 0):
+        code, n = git(place, "rev-list", "--count", "%s..%s" % (sha, ref))
+        if code:                                   # this copy never saw the version shown
+            sure = False
+        elif int(n or 0):
             out.append("%d commit%s pas sur GitHub" % (int(n), "s" if int(n) > 1 else ""))
-        for tree_ in git(place, "worktree", "list", "--porcelain")[1].split("\n\n"):
-            lines = tree_.splitlines()
-            if "branch refs/heads/" + branch in lines:
-                changed = git(lines[0].partition(" ")[2], "status", "--porcelain",
-                              "--untracked-files=all")[1].splitlines()
-                new = sum(c.startswith("??") for c in changed)
-                for n, one, many in (
-                        (len(changed) - new, "fichier modifié", "fichiers modifiés"),
-                        (new, "nouveau fichier jamais ajouté à git",
-                         "nouveaux fichiers jamais ajoutés à git")):
-                    if n:
-                        out.append("%d %s" % (n, many if n > 1 else one))
-    return out if found else None
+        code, trees = git(place, "worktree", "list", "--porcelain")
+        sure = sure and not code
+        for lines in filter(None, (t.splitlines() for t in trees.split("\n\n"))):
+            folder = lines[0].partition(" ")[2]
+            if "branch " + ref not in lines and not (
+                    "detached" in lines and _rebasing(folder, git) == ref):
+                continue
+            code, changed = git(folder, "status", "--porcelain", "--untracked-files=all")
+            sure, changed = sure and not code, changed.splitlines()
+            new = sum(c.startswith("??") for c in changed)
+            for n, one, many in (
+                    (len(changed) - new, "fichier modifié", "fichiers modifiés"),
+                    (new, "nouveau fichier jamais ajouté à git",
+                     "nouveaux fichiers jamais ajoutés à git")):
+                if n:
+                    out.append("%d %s" % (n, many if n > 1 else one))
+    return (out if found else None), sure
+
+
+def _rebasing(folder, git):
+    """The branch a folder is in the middle of rebasing: git lists it as detached."""
+    for name in ("rebase-merge", "rebase-apply"):
+        path = git(folder, "rev-parse", "--path-format=absolute", "--git-path",
+                   name + "/head-name")[1].strip()
+        with contextlib.suppress(OSError, ValueError):
+            with open(path, encoding="utf-8") as f:
+                return f.read().strip()
+    return None
 
 
 def transcript_of(sid):
@@ -197,7 +215,7 @@ def sessions():
     """{session id: status} of every open Claude Code window, from its own files."""
     out = {}
     for path in glob.glob(os.path.join(SESSIONS, "*.json")):
-        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
             with open(path, encoding="utf-8") as f:
                 s = json.load(f)
             if s.get("sessionId") and is_claude(int(s["pid"]), s.get("procStart")) \
@@ -488,6 +506,16 @@ class Store:
             self.recover()
             return self._refresh()
 
+    def still_waits(self, said):
+        """Does this answer pause on the operator ("attend ta réponse")? `operator` in the
+        settings is the name agents may use instead."""
+        got = tree.declared(said or "")
+        own = self.cfg.get("operator")
+        names = "|".join(["ta", "ton", "tes", "toi"]
+                         + ([re.escape(own)] if own and isinstance(own, str) else []))
+        return bool(got) and got[0] == "pause" and bool(
+            re.search(r"\b(%s)\b" % names, got[1], re.I))
+
     def _refresh(self):
         now = time.time()
         with brain.connect() as conn:
@@ -513,6 +541,7 @@ class Store:
         going = [x for x in items["questions"] if x.get("moved")
                  and (x["said"] or transcripts.facts(transcript_of(x["session_id"]))["phase"]
                       == "working")                 # a new turn began: someone wrote to it
+                 and not self.still_waits(x["said"])
                  and (x["send"] or {}).get("state") not in ("waiting", "typing", "sent")]
         items["questions"] = [x for x in items["questions"] if x not in going]
         items["depassees"] = going
@@ -522,7 +551,9 @@ class Store:
             got = {"sid": a["session_id"], "title": a.get("title") or a.get("name"),
                    "status": a.get("status"), "question": a.get("question"),
                    "note": a.get("note"), "text": (a.get("text") or "")[:300],
-                   "since": int(now - (a.get("wait_secs") or 0)) // 60 * 60}
+                   "since": int(now - (a.get("wait_secs") or 0)) // 60 * 60,
+                   "declared": a.get("source") == "declared",
+                   "out": brain.excluded(a.get("cwd"), self.cfg)}
             if got["status"] == "repos" and live.get(got["sid"]) == "busy":
                 got.update(status="travaille", note=None)   # the board ages silent work
             if a.get("is_manager"):
@@ -545,12 +576,11 @@ class Store:
                                         reverse=True)]
         closed = self.closed_agents(live)
         leads = self.leads(agents, closed)
-        # An agent can wait without a question in the list: a permission, or no ÉTAT line.
-        listed = {x["session_id"] if x["origin"] == "agent" else sid
-                  for x in items["questions"] + items["plus_tard"] if x["kind"] == "question"}
+        # An agent can wait without a question in the list: a permission, a choice on its
+        # screen, or no ÉTAT line. A declared question is the list's business, even removed.
         asks = [dict(a, boss=a is boss) for a in [boss] * boss["here"] + agents
-                if a.get("status") == "permission"
-                or a.get("status") == "decision" and a["sid"] not in listed]
+                if not a.get("out") and (a.get("status") == "permission" or
+                                         a.get("status") == "decision" and not a["declared"])]
         data = {"items": items, "asks": asks, "unread": [r for r in self.repos
                                                          if r not in self.pr_read],
                 "prs": pulls, "repos": self.repos, "pr_error": self.pr_error,
@@ -884,8 +914,10 @@ class Store:
               "none": "ATTENTION : AUCUNE CI. Aucun test automatique n'a tourné sur cette PR."}
         safe = "Sécurité : vérifiée." if pr["security"]["verified"] \
             else "Sécurité : non vérifiée."
-        left = left_behind(repo, pr["branch"], sha, self.places())
+        left, sure = left_behind(repo, pr["branch"], sha, self.places())
         local = "Travail local : aucune copie de cette branche trouvée sur ce PC." if left is None \
+            else "ATTENTION : TRAVAIL LOCAL PAS VÉRIFIÉ. Ce PC a une copie de cette branche," \
+            " mais git n'a pas pu la comparer à GitHub." if not left and not sure \
             else "Travail local : tout est sur GitHub." if not left else \
             "ATTENTION : TRAVAIL PAS ENVOYÉ. Cette branche a encore %s sur ce PC. Cette fusion" \
             " ne les prendra pas." % ", ".join(left)

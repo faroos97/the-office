@@ -115,8 +115,9 @@ class Merge(Base):
             self.assertEqual(gh.calls, [])
 
     def test_the_confirmation_names_the_work_left(self):
-        for got, says in ((None, "aucune copie"), ([], "tout est sur GitHub"),
-                          (["1 commit pas sur GitHub"], "ATTENTION : TRAVAIL PAS ENVOYÉ")):
+        for got, says in (((None, True), "aucune copie"), (([], True), "tout est sur GitHub"),
+                          (([], False), "PAS VÉRIFIÉ"),
+                          ((["1 commit pas sur GitHub"], False), "TRAVAIL PAS ENVOYÉ")):
             with mock.patch("widget.left_behind", return_value=got):
                 self.merge(Gh(raw()))
             self.assertIn(says, self.seen[0])
@@ -256,8 +257,14 @@ class Places(Base):
     def test_an_agent_that_waits_without_a_question_is_shown(self):
         s = self.store()
         self.ask("3", "On garde le bleu ?")
-        s.board = {"agents": [self.agent("1", "Un", "permission"), self.agent("2", "Deux", "decision"),
-                              self.agent("3", "Trois", "decision"), self.agent("4", "Quatre"),
+        with brain.connect() as c:
+            brain.add(c, "question", "Vieille question ?", "orchestrateur")
+        s.cfg["exclude_folders"] = ["prive"]
+        s.board = {"agents": [dict(self.agent("6", "Exclu", "permission"),
+                                   cwd=os.path.join(self.dir, "prive")),
+                              self.agent("1", "Un", "permission"), self.agent("2", "Deux", "decision"),
+                              dict(self.agent("3", "Trois", "decision"), source="declared"),
+                              self.agent("4", "Quatre"),
                               dict(self.agent("5", "Boss", "permission"), is_manager=True)]}
         self.assertEqual([(a["sid"], a["boss"]) for a in s.refresh()["asks"]],
                          [("5", True), ("1", False), ("2", False)])
@@ -266,6 +273,8 @@ class Places(Base):
         s = self.store()
         num = self.ask("3", "On garde le bleu ?")
         for text, now, where in (("On garde le bleu ?", True, "questions"), ("", False, "questions"),
+                                 ("ÉTAT : PAUSE : attend ta réponse", False, "questions"),
+                                 ("ÉTAT : PAUSE : attend la QA", False, "depassees"),
                                  ("C'est fait.", False, "depassees")):
             with mock.patch.object(s, "last_answer", return_value=(text, now)):
                 items = s.refresh()["items"]
@@ -292,6 +301,10 @@ class Places(Base):
                              [("fermé à la main", 1000), ("fermé", 5)])
 
     def test_silent_work_is_work(self):
+        self.session("1", "busy")
+        for n, odd in enumerate(("[]", "null", "{", '{"sessionId": ["a"], "pid": 1}')):
+            with open(os.path.join(widget.SESSIONS, "%d.json" % n), "w") as f:
+                f.write(odd)
         self.session("1", "busy")
         s = self.store()
         s.board = {"agents": [self.agent("1", "Un"), self.agent("2", "Deux")]}
@@ -359,18 +372,30 @@ class Places(Base):
 
         def left(repo=REPO, branch="feat/x", sha=sha):
             return widget.left_behind(repo, branch, sha, [self.dir, copy, side])
-        self.assertEqual(left(), [])
-        for other in (left(repo="x" + REPO), left(branch="absent"), left(sha="0" * 40)):
-            self.assertIsNone(other)
+        self.assertEqual(left(), ([], True))
+        for other in (left(repo="x" + REPO), left(branch="absent")):
+            self.assertEqual(other, (None, True))
+        self.assertEqual(left(sha="0" * 40), ([], False))        # pushed from elsewhere
+        for fails in ("status", "worktree"):
+            got = widget.left_behind(REPO, "feat/x", sha, [copy], lambda cwd, *a: (
+                (1, "") if a[0] == fails else widget.git(cwd, *a)))
+            self.assertEqual(got, ([], False), fails)
         run(side, "commit", "--allow-empty", "-m", "two")
-        self.assertEqual(left(), ["1 commit pas sur GitHub"])
+        self.assertEqual(left()[0], ["1 commit pas sur GitHub"])
         for name in ("a.txt", "b.txt"):
             with open(os.path.join(side, name), "w") as f:
                 f.write("2")
-        self.assertEqual(left(), ["1 commit pas sur GitHub", "2 fichiers modifiés"])
+        self.assertEqual(left()[0], ["1 commit pas sur GitHub", "2 fichiers modifiés"])
         with open(os.path.join(side, "c.txt"), "w") as f:
             f.write("new")
-        self.assertEqual(left()[2:], ["1 nouveau fichier jamais ajouté à git"])
+        self.assertEqual(left()[0][2:], ["1 nouveau fichier jamais ajouté à git"])
+        run(side, "checkout", "--detach")
+        self.assertEqual(left()[0], ["1 commit pas sur GitHub"])
+        stop = os.path.join(copy, ".git", "worktrees", "side", "rebase-merge")
+        os.mkdir(stop)
+        with open(os.path.join(stop, "head-name"), "w") as f:
+            f.write("refs/heads/feat/x\n")
+        self.assertEqual(len(left()[0]), 3)
 
     def test_path_rules(self):
         rules = self.store().rules
