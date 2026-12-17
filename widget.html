@@ -18,13 +18,18 @@ button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid
 [hidden]{display:none!important}
 
 /* En-tête : on y prend la fenêtre pour la déplacer */
-.grip{flex:none;display:flex;align-items:center;gap:1px;height:43px;padding:0 5px 0 8px;border-bottom:1px solid var(--rail);cursor:grab}
+.grip{flex:none;display:flex;align-items:center;gap:1px;height:43px;padding:0 5px 0 8px;border-bottom:1px solid var(--rail);cursor:grab;user-select:none}
+.grip:active{cursor:grabbing}
+.grip.two{display:block;height:79px;padding:0}
+.gr{display:flex;align-items:center;gap:1px;height:43px;padding:0 5px 0 8px}
+.gr+.gr{height:35px;padding-bottom:5px}
 .grip .sp{flex:1;align-self:stretch;min-width:22px;display:flex;align-items:center;padding-left:10px;font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden}
 .seg{display:flex;padding:2px;border-radius:7px;background:#DFE3DC}
 .seg button{height:27px;padding:0 9px;border:0;border-radius:5px;background:none;font-size:14px;font-weight:700}
 .seg button[aria-pressed=true]{background:var(--ink);color:#fff}
 .ic{display:grid;place-items:center;width:29px;height:30px;padding:0;border:0;border-radius:5px;background:none}
 .ic:hover{background:#DDE1DC}
+.ic[aria-pressed=true]{background:var(--ink);color:#fff}
 
 .sig{flex:none;display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--ask);color:#fff;font-size:15px;font-weight:800;line-height:1}
 .b{min-height:38px;padding:7px 13px;border:1.5px solid var(--ink);border-radius:6px;background:var(--sheet);font-size:15px;font-weight:700;line-height:1.2;text-align:center}
@@ -103,6 +108,9 @@ button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid
 .r:hover{background:var(--hov)}
 .r.on{background:var(--ink);color:#fff}
 .r.on .meta{color:#fff}
+.r.past>span:first-child{color:var(--ink2);font-size:14px}
+.r.past.on>span:first-child{color:#fff}
+.bar section[data-cat=dec]{margin-top:4px;padding-top:12px;border-top:2px dashed var(--rail)}
 .r.on .dots i{background:#fff}.r.on .dots i.no{background:none;border-color:#fff}.r.on .dots i.ko{background:#FF9C8C}
 .stage .r{position:absolute;width:345px;height:43px}
 .stage .r.lft{text-align:right;align-items:flex-end}
@@ -111,6 +119,7 @@ button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid
 .stage .orch small{justify-content:center}
 .leaf{position:absolute;display:grid;place-items:center;width:28px;height:28px;margin:-14px 0 0 -14px;border:1.75px solid var(--ink);border-radius:50%;background:var(--sheet);font-size:16px;font-weight:800;line-height:1;pointer-events:none}
 .leaf.y{border-color:var(--ask);background:var(--ask);color:#fff;box-shadow:0 0 0 2px var(--paper),0 0 0 3.5px var(--ask)}
+.leaf.past{width:18px;height:18px;margin:-9px 0 0 -9px;border-color:var(--ink2);color:var(--ink2);font-size:11px}
 .leaf.s{width:12px;height:12px;margin:-6px 0 0 -6px}
 .leaf.on{border-color:var(--ink);background:var(--ink);color:#fff;box-shadow:none}
 svg .calm{fill:none;stroke:var(--ink);stroke-width:2.25;stroke-linecap:round;stroke-linejoin:round}
@@ -191,13 +200,13 @@ function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){retur
 function $(s,r){return (r||document).querySelector(s);}
 function $$(s,r){return [].slice.call((r||document).querySelectorAll(s));}
 function pl(n,a,b){return n+" "+(n>1?(b||a+"s"):a);}
-var UN="non-classe",D=null,rev="",api=null,view="moi",fmt="compact",split=false,sel={moi:"",ent:""},unfold={ech:1},opened={},drafts={},errs={},later=false,busy=false,starting=false,replying=false;
+var UN="non-classe",D=null,rev="",api=null,view="moi",fmt="compact",split=false,pin=true,sel={moi:"",ent:""},unfold={ech:1},opened={},drafts={},errs={},later=false,busy=false,starting=false,replying=false;
 
 var CAL='<svg width="14" height="14" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="2"><path d="M1.500 3h12v10.500h-12zM1.500 6.500h12M4.500 .5v3M10.500 .5v3"/></svg>',
  CLK='<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6.500"/><path d="M8 4v4.500l3 1.500"/></svg>',
  KIND={question:["Question","?"],blocage:["Blocage","!"],rencontre:["Rencontre",CAL],echeance:["Échéance",CLK]};
 function ico(p){return '<svg width="17" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.800">'+p+'</svg>';}
-var BOX='<path d="M1 1h16v14H1z"/>',ICO={fold:ico('<path d="M2 12h14"/>'),compact:ico(BOX+'<path d="M10 8h5v5h-5z" fill="currentColor"/>'),bar:ico(BOX+'<path d="M12 2h4v12h-4z" fill="currentColor"/>'),wide:ico(BOX+'<path d="M4.500 4.500h9v7h-9z" fill="currentColor"/>'),split:ico('<path d="M1 2h6.500v12H1zM10.500 2H17v12h-6.500z"/>'),join:ico('<path d="M1 2h16v12H1zM9 2v12"/>'),x:ico('<path d="M4 3l10 10M14 3L4 13"/>')};
+var BOX='<path d="M1 1h16v14H1z"/>',ICO={fold:ico('<path d="M2 12h14"/>'),compact:ico(BOX+'<path d="M10 8h5v5h-5z" fill="currentColor"/>'),bar:ico(BOX+'<path d="M12 2h4v12h-4z" fill="currentColor"/>'),wide:ico(BOX+'<path d="M4.500 4.500h9v7h-9z" fill="currentColor"/>'),split:ico('<path d="M1 2h6.500v12H1zM10.500 2H17v12h-6.500z"/>'),pin:ico('<path d="M6 1.500h6M7 1.500v5L4.500 9.500h9L11 6.500v-5M9 9.500V15"/>'),join:ico('<path d="M1 2h16v12H1zM9 2v12"/>'),x:ico('<path d="M4 3l10 10M14 3L4 13"/>')};
 var FN={fold:"Replier",compact:"Petit format",bar:"Barre latérale",wide:"Grand format"};
 
 /* ---- dates ---- */
@@ -256,16 +265,16 @@ function prCard(p,open,guess){
 function refCard(c,first){var p=c.repo&&prOf(c.repo,c.number);if(p)return prCard(p,first,c.guess);
  var n=(c.repo?short(c.repo)+" ":"PR ")+"#"+c.number;
  return '<p class="warn">'+esc(n)+" : "+({merged:"déjà fusionnée.",closed:"fermée sans fusion."}[c.state]||(c.repo?"introuvable parmi les PR ouvertes.":"dépôt non précisé, aucune PR ouverte ne porte ce numéro."))+'</p>';}
-function row(r,cls,style,on){return '<button class="r '+(cls||"")+(on?" on":"")+'" data-sel="'+esc(r.key)+'"'+(style?' style="'+style+'"':'')+'><span>'+esc(r.t)+'</span><span class="meta">'+(r.h?r.h+" ":"")+esc(r.m)+'</span></button>';}
+function row(r,cls,style,on){return '<button class="r '+(cls||"")+(r.past?" past":"")+(on?" on":"")+'" data-sel="'+esc(r.key)+'"'+(style?' style="'+style+'"':'')+'><span>'+esc(r.t)+'</span><span class="meta">'+(r.h?r.h+" ":"")+esc(r.m)+'</span></button>';}
 function rI(x){return {key:"q:"+x.num,t:x.text,m:"Q"+x.num+", "+itemMeta(x),s:KIND[x.kind][1],y:x.kind==="question"||x.kind==="blocage"||past(x)};}
 function rP(p){return {key:"p:"+p.repo+"#"+p.number,t:short(p.repo)+" #"+p.number+" : "+p.title,m:prMeta(p)};}
-function rD(x){return {key:"q:"+x.num,t:x.text,m:(x.answer||"Fermé sans réponse")+", "+day(x.closed)};}
+function rD(x){return {key:"q:"+x.num,t:x.text,past:1,m:(x.closed_by==="retire"?"Retiré":"Réglé")+" le "+day(x.closed)+(x.answer?" : "+x.answer:", sans réponse")};}
 function rA(a){return {key:"a:"+a.sid,t:a.name,m:a.said?(a.kind==="question"?"Demandait : ":a.kind==="pause"?"Attendait : ":"Fini : ")+a.said:"Fermé le "+day(a.closed)};}
 function rL(a){return {key:"l:"+a.sid,t:a.title,m:a.status==="travaille"?"Travaille":a.status==="decision"||a.status==="permission"?"Attend ta réponse":a.note==="fini"?"A fini":a.note?"En pause":"Au repos"};}
 function rLate(x){return {key:"q:"+x.num,t:x.text,m:"Revient le "+iso(x.remind)+hour(x.remind)};}
 function list(L,f,none){return L.length?'<ul class="rows">'+L.map(function(x){return '<li>'+row(f(x))+'</li>';}).join("")+'</ul>':'<p class="empty">'+none+'</p>';}
 function openBtn(sid,t,pri){return sid?'<button class="b'+(pri?" pri":"")+'" data-do="session" data-sid="'+esc(sid)+'">'+t+'</button>':"";}
-function lists(k){var i=I(),L={ques:["Questions",i.questions,rI],bloc:["Blocages",i.blocages,rI],ech:["Échéances et rencontres",i.echeances,rI],later:["Reportées",i.plus_tard,rLate],dec:["Décisions",i.decisions,rD],ag:["Agents fermés",D.closed,rA],pr:["PR ouvertes",livePr(),rP],prlater:["PR en attente",waitPr(),rP]}[k];
+function lists(k){var i=I(),L={ques:["Questions",i.questions,rI],bloc:["Blocages",i.blocages,rI],ech:["Échéances et rencontres",i.echeances,rI],later:["Reportées",i.plus_tard,rLate],dec:["Historique, déjà réglé",i.decisions,rD],ag:["Agents fermés",D.closed,rA],pr:["PR ouvertes",livePr(),rP],prlater:["PR en attente",waitPr(),rP]}[k];
  return L?'<h3>'+L[0]+" ("+L[1].length+')</h3>'+list(L[1],L[2],"Rien ici pour le moment."):"";}
 function err(key){var e=errs[key];return e?'<div class="why" role="alert">'+esc(e.text)+(e.tech?'<details><summary>Détail technique</summary>'+esc(e.tech)+'</details>':"")+'</div>':"";}
 /* Répondre : le destinataire est écrit avant le clic, et l'état de l'envoi reste dans la fiche. */
@@ -290,7 +299,7 @@ function detail(key){
  var c=key.indexOf(":"),k=key.slice(0,c),v=key.slice(c+1),x;
  if(k==="list")return lists(v);
  if(k==="q"){x=item(v);if(!x)return "";
-  if(x.state==="closed")return '<p class="meta">Q'+x.num+", décision du "+day(x.closed)+", "+({orchestrateur:"notée par l'orchestrateur",clic:"réglée d'un clic",pr:"constatée sur GitHub",reponse:"réponse reçue dans la conversation",fait:"annoncée comme faite",retire:"retirée de la liste, sans prévenir personne",doublon:"regroupée"}[x.closed_by]||"")+'</p><h3>'+esc(x.text)+'</h3><p>'+(esc(x.answer)||"Fermé sans réponse. Cela ne compte pas comme un oui.")+'</p><div class="acts"><button class="b" data-do="reopen" data-num="'+x.num+'">Rouvrir</button></div>';
+  if(x.state==="closed")return '<p class="meta">Q'+x.num+", déjà réglé le "+day(x.closed)+", rien à faire ici, "+({orchestrateur:"notée par l'orchestrateur",clic:"réglée d'un clic",pr:"constatée sur GitHub",reponse:"réponse reçue dans la conversation",fait:"annoncée comme faite",retire:"retirée de la liste, sans prévenir personne",doublon:"regroupée"}[x.closed_by]||"")+'</p><h3>'+esc(x.text)+'</h3><p>'+(esc(x.answer)||"Fermé sans réponse. Cela ne compte pas comme un oui.")+'</p><div class="acts"><button class="b" data-do="reopen" data-num="'+x.num+'">Rouvrir</button></div>';
   return '<p class="meta">'+KIND[x.kind][0]+" Q"+x.num+", "+esc(itemMeta(x))+(x.asked>1?", posée "+x.asked+" fois":"")+'</p><h3>'+esc(x.text)+'</h3>'+(x.detail?'<p class="how">'+esc(x.detail)+'</p>':x.kind==="blocage"?'<p class="meta">Personne n\'a écrit quoi faire au juste. Demande-le dans la conversation.</p>':"")+
    x.cards.map(function(r,i){return refCard(r,i===0);}).join("")+
    answer(x);}
@@ -303,18 +312,23 @@ function detail(key){
 function deptView(v){var q=v.split("/"),d=depts(1).filter(function(x){return x.id===q[0];})[0],t;if(!d)return "";
  if(q[1]){t=d.topics.filter(function(x){return x.id===q[1];})[0];if(!t)return "";return '<button class="lnk" data-sel="d:'+esc(d.id)+'">'+esc(d.label)+'</button><h3>'+esc(t.label)+'</h3><p class="meta">Sujet de ce département, sans chef à lui.</p>'+deptLists(only(d,t.id));}
  return '<h3>'+esc(d.label)+'</h3>'+(d.id===UN?'<p>Aucune règle de dossier, de dépôt ou de nom ne rattache ces éléments à un seul département. Rien n\'est deviné.</p>':d.id===D.center?'<p>Les agents qui travaillent directement pour l\'orchestrateur.</p>':
- '<h4 id="chef">Chef</h4><p>'+(d.to_create?"Ce rôle est à créer. Personne ne le tient.":"C'est un rôle. Aucun agent ne le tient en ce moment.")+'</p>')+
+ '<h4 id="chef">Chef</h4><p>'+(d.to_create?"Ce rôle n'existe pas encore. Il reste à créer.":"Au repos, démarre au besoin. Ce n'est pas une panne : l'orchestrateur ouvre un agent quand il y a du travail.")+'</p>')+
  (d.topics.length?'<h4>Sujets</h4><ul class="rows">'+d.topics.map(function(t){var o=only(d,t.id);return '<li>'+row({key:"d:"+d.id+"/"+t.id,t:t.label,m:(o.wait.length?o.wait.length+" à régler, ":"")+o.prs.length+" PR, "+pl(o.agents.length,"agent ouvert","agents ouverts")})+'</li>';}).join("")+'</ul>':"")+deptLists(d);}
 function only(d,t){var f=function(x){return x.topic===t;};return {wait:d.wait.filter(f),agents:d.agents.filter(f),prs:d.prs.filter(f),closed:d.closed.filter(f)};}
 function deptLists(d){return '<h4 id="att">Ce qui attend ('+d.wait.length+')</h4>'+list(d.wait,rI,"Rien n'attend.")+
- '<h4 id="agents">Agents ouverts'+(D.board?" ("+d.agents.length+")":"")+'</h4>'+(D.board?list(d.agents,rL,"Aucun agent actif."):'<p class="empty">Le tableau The Office ne répond pas.</p>')+
+ '<h4 id="agents">Agents ouverts'+(D.board?" ("+d.agents.length+")":"")+'</h4>'+(D.board?list(d.agents,rL,"Au repos. Un agent démarre au besoin."):'<p class="empty">Le tableau The Office ne répond pas.</p>')+
  '<h4 id="prs">PR ouvertes ('+d.prs.length+')</h4>'+list(d.prs,rP,"Aucune PR ouverte.")+(d.closed.length?'<h4>Agents fermés ('+d.closed.length+')</h4>'+list(d.closed,rA,""):"");}
 
 /* ---- cadre ---- */
-function grip(){var n=I().questions.length,b=I().blocages.length,S=split?"":'<div class="seg" role="group" aria-label="Vue"><button data-view="moi" aria-pressed="'+(view==="moi")+'">Moi</button><button data-view="ent" aria-pressed="'+(view==="ent")+'">Entreprise</button></div>';
- var txt=fmt==="fold"?(n||b?'<span class="sig">'+(n+b)+'</span>&nbsp;'+(b?"à régler":"à répondre"):"Rien n'attend"):split?(view==="moi"?"Moi":"Entreprise"):fmt==="compact"?"":"Second brain",jd=split?"join":"split",jt=split?"Réunir en une fenêtre":"Séparer en deux fenêtres";
- return '<div class="grip pywebview-drag-region">'+S+'<span class="sp pywebview-drag-region">'+txt+'</span>'+["fold","compact","bar","wide"].filter(function(k){return k!==fmt&&!(k==="bar"&&view==="ent")&&!(fmt==="fold"&&k!=="compact");}).map(function(k){return '<button class="ic" data-fmt="'+k+'" aria-label="'+FN[k]+'" title="'+FN[k]+'">'+ICO[k]+'</button>';}).join("")+
- (fmt==="fold"?"":'<button class="ic" data-do="'+jd+'" aria-label="'+jt+'" title="'+jt+'">'+ICO[jd]+'</button>')+'<button class="ic" data-do="quit" aria-label="Fermer le widget" title="Fermer le widget">'+ICO.x+'</button></div>';}
+function grip(){var n=I().questions.length,b=I().blocages.length,R=" pywebview-drag-region",S=split?"":'<div class="seg pywebview-drag-region" role="group" aria-label="Vue"><button data-view="moi" aria-pressed="'+(view==="moi")+'">Moi</button><button data-view="ent" aria-pressed="'+(view==="ent")+'">Entreprise</button></div>';
+ var txt=fmt==="fold"?(n||b?'<span class="sig pywebview-drag-region">'+(n+b)+'</span>&nbsp;'+(b?"à régler":"à répondre"):"Rien n'attend"):split?(view==="moi"?"Moi":"Entreprise"):"Second brain",jd=split?"join":"split",jt=split?"Réunir en une fenêtre":"Séparer en deux fenêtres";
+ var sp='<span class="sp pywebview-drag-region">',pt=pin?"Épinglé : toujours devant les autres fenêtres. Cliquer pour désépingler":"Épingler : garder devant les autres fenêtres",
+  F=["fold","compact","bar","wide"].filter(function(k){return k!==fmt&&!(k==="bar"&&view==="ent")&&!(fmt==="fold"&&k!=="compact");}).map(function(k){return '<button class="ic" data-fmt="'+k+'" aria-label="'+FN[k]+'" title="'+FN[k]+'">'+ICO[k]+'</button>';}).join("")+
+ (fmt==="fold"?"":'<button class="ic" data-do="'+jd+'" aria-label="'+jt+'" title="'+jt+'">'+ICO[jd]+'</button>'),
+  P='<button class="ic" data-do="pin" aria-pressed="'+pin+'" aria-label="Épingler devant les autres fenêtres" title="'+pt+'">'+ICO.pin+'</button>',
+  Q='<button class="ic" data-do="quit" aria-label="Fermer le widget" title="Fermer le widget">'+ICO.x+'</button>';
+ if(fmt==="compact")return '<div class="grip two'+R+'"><div class="gr'+R+'">'+sp+txt+'</span>'+P+Q+'</div><div class="gr'+R+'">'+S+sp+'</span>'+F+'</div></div>';
+ return '<div class="grip'+R+'">'+S+sp+txt+'</span>'+F+P+Q+'</div>';}
 function notes(){var e=Object.keys(D.pr_error),h="";if(!D.board)h+="Le tableau The Office ne répond pas : les agents ne sont pas à jour. ";if(e.length)h+="GitHub n'a pas répondu pour "+e.map(short).join(", ")+".";return h?'<p class="note">'+esc(h)+'</p>':"";}
 function cols(w,h,inner){return notes()+'<div class="cols"><div class="scroll"><div class="stage" style="width:'+w+'px;height:'+h+'px">'+inner+'</div></div><aside class="side det">'+detail(sel[view])+
  '<p style="margin-top:20px">'+(I().plus_tard.length?'<button class="lnk" data-sel="list:later">Reportées ('+I().plus_tard.length+')</button><br>':"")+(waitPr().length?'<button class="lnk" data-sel="list:prlater">PR en attente ('+waitPr().length+')</button><br>':"")+'<button class="lnk" data-do="reload">Actualiser GitHub</button> <span class="meta">'+(D.pr_at?"lu il y a "+span(D.pr_at):"lecture en cours")+'</span></p></aside></div>';}
@@ -329,7 +343,7 @@ function cats(w){var i=I(),q=i.questions.slice(0,5).map(rI),b,live=livePr(),more
   ech:{n:"Échéances",c:i.echeances.length,L:cut(i.echeances,rI,w?3:99,"ech")},
   pr:{n:"PR ouvertes",c:live.length,L:D.repos.map(function(r){var P=live.filter(function(p){return p.repo===r;}),k=P.filter(function(p){return p.ci.state==="ko";}).length,c=P.filter(function(p){return p.mergeable==="CONFLICTING";}).length;
    return {key:"repo:"+r,t:short(r)+", "+P.length,h:dots(P),m:D.pr_error[r]?"GitHub n'a pas répondu":[k?pl(k,"CI échouée","CI échouées"):"",c?pl(c,"conflit"):""].filter(Boolean).join(", ")};})},
-  dec:{n:"Décisions",c:i.decisions.length,L:cut(i.decisions,rD,w?3:99,"dec")},
+  dec:{n:"Historique, déjà réglé",c:i.decisions.length,L:cut(i.decisions,rD,w?3:99,"dec")},
   ag:{n:"Agents fermés",c:D.closed.length,L:cut(D.closed,rA,w?Math.max(1,10-q.length-b.length):99,"ag")}};}
 function limb(d,hot){return hot?'<path class="hot1" d="'+d+'"/><path class="hot2" d="'+d+'"/>':'<path class="calm" d="'+d+'"/>';}
 function isHot(c){return !!c.hot&&c.c>0;}
@@ -344,7 +358,7 @@ function moiCompact(){
  '<span class="lab c" style="left:216px;top:46px">'+pl(C.ech.c,"échéance")+'</span><span class="lab c" style="left:278px;top:96px">'+C.pr.c+' PR</span>';
  return '<button class="scene" data-fmt="wide" aria-label="Ouvrir le grand format : '+pl(q,"question")+", "+pl(b,"blocage")+'"><svg width="316" height="282" aria-hidden="true"><path class="trunk" d="M151 282 C155 232 157.500 190 158.800 140 L161.200 140 C162.500 190 165 232 169 282 Z"/>'+svg+'</svg>'+lab+'</button>'+orch();}
 function moiBar(){var C=cats(),s=sel.moi,h="";
- ["ques","bloc","ech","pr","dec","ag"].forEach(function(k){var c=C[k],o=isHot(c)||unfold[k];
+ ["ques","bloc","ech","pr","ag","dec"].forEach(function(k){var c=C[k],o=isHot(c)||unfold[k];
   h+='<section data-cat="'+k+'"'+(isHot(c)?" data-hot":"")+'><h2>'+(isHot(c)?c.n+" ("+c.c+")":'<button data-unfold="'+k+'" aria-expanded="'+!!o+'">'+c.n+" ("+c.c+')</button>')+'</h2>'+(o?c.L.map(function(r){return row(r,"","",s===r.key)+(s===r.key?'<div class="det">'+detail(r.key)+'</div>':"");}).join(""):"")+'</section>';});
  if(I().plus_tard.length)h+='<section data-cat="later"><h2><button data-unfold="later" aria-expanded="'+!!unfold.later+'">Reportées ('+I().plus_tard.length+')</button></h2>'+(unfold.later?I().plus_tard.map(function(x){var r=rLate(x);return row(r,"","",s===r.key)+(s===r.key?'<div class="det">'+detail(r.key)+'</div>':"");}).join(""):"")+'</section>';
  return notes()+'<div class="scroll"><div class="tree"><svg id="bs" aria-hidden="true"></svg>'+h+'<div class="foot">'+orch()+'</div></div></div>';}
@@ -356,7 +370,7 @@ function barLines(){var inn=$(".bar .tree"),s=$("#bs"),T=inn.getBoundingClientRe
   rs.forEach(function(r){var y=r.getBoundingClientRect().top-T.top+20,key=r.dataset.sel,it=C[k]&&C[k].L.filter(function(i){return i.key===key;})[0];L+=leaf(it||{},62,y,sel.moi===key);});});
  var t0=$("section h2",inn).getBoundingClientRect().top-T.top+80;
  s.innerHTML='<path class="trunk" d="M15 '+f+' L20.500 '+t0+' L23.500 '+t0+' L29 '+f+' Z"/>'+svg;inn.insertAdjacentHTML("beforeend",L);}
-function leaf(r,x,y,on){return '<span class="leaf'+(r.s?(r.y?" y":""):" s")+(on?" on":"")+'" style="left:'+x.toFixed(1)+'px;top:'+y+'px">'+(r.s||"")+'</span>';}
+function leaf(r,x,y,on){return '<span class="leaf'+(r.s?(r.y?" y":""):r.past?" past":" s")+(on?" on":"")+'" style="left:'+x.toFixed(1)+'px;top:'+y+'px">'+(r.s||(r.past?"✓":""))+'</span>';}
 function moiWide(){
  var C=cats(1),X=565,R=44,W=1130,svg="",h="",Y={"-1":12,"1":12},s0=sel.moi,top0=690;
  [["ques",-1,120],["bloc",-1,165],["ag",-1,135],["ech",1,120],["pr",1,165],["dec",1,135]].forEach(function(p){
@@ -393,8 +407,8 @@ function entWide(){
  L.forEach(function(d,i){var x=P[i][0],y=P[i][1],r=28,n=d.wait.length,on=cur===d.id,side=Math.abs(y-cy)<60,up=y<cy;
   ax+='<path class="ax'+(on?" on":"")+'" d="'+taper(x,y,x,side?cy:y+(up?130:-130),cx,cy,on?22:17,on?7:3.5)+'"/>';
   var wk=d.agents.filter(function(a){return a.status==="travaille";}).length,
-  E=[[-1,-1,"chef","Chef",d.to_create?"rôle à créer":"aucun agent actif"],
-   [1,-1,"agents",!D.board?"Agents inconnus":d.agents.length?pl(d.agents.length,"agent ouvert","agents ouverts"):"Aucun agent actif",!D.board?"":d.agents.length?(wk?wk+" au travail":"au repos"):d.closed.length?pl(d.closed.length,"fermé"):""],
+  E=[[-1,-1,"chef",d.to_create?"Chef à créer":"Chef au repos",d.to_create?"rôle jamais créé":"démarre au besoin"],
+   [1,-1,"agents",!D.board?"Agents inconnus":d.agents.length?pl(d.agents.length,"agent ouvert","agents ouverts"):"Agents au repos",!D.board?"":d.agents.length?(wk?wk+" au travail":"au repos"):d.closed.length?pl(d.closed.length,"fermé"):"démarrent au besoin"],
    [-1,1,"att",n?pl(n,"chose")+" à régler":"Rien n'attend",n?kinds(d.wait):""],
    [1,1,"prs",d.prs.length?d.prs.length+" PR":"Aucune PR",""]];
   E.forEach(function(e){var px=x+e[0]*64,py=y+e[1]*32,hotEnd=e[2]==="att"&&n;
@@ -403,7 +417,7 @@ function entWide(){
   so+='<circle class="soma'+(n?" y":"")+'" r="'+r+'" cx="'+x+'" cy="'+y+'"/>'+(n?'<circle class="halo" r="'+(r+5)+'" cx="'+x+'" cy="'+y+'"/>':"")+'<text'+(n?' class="y"':"")+' x="'+x+'" y="'+(y+9)+'" font-size="25">'+n+'</text>';
   var T=d.topics.length;
   h+='<div class="nm" style="left:'+x+'px;top:'+(up||side?y-(T?112:84):y+56)+'px"><h2><button data-sel="d:'+esc(d.id)+'">'+esc(d.label)+'</button></h2>'+(T?'<p>'+d.topics.map(function(t){var w=only(d,t.id).wait.length;return '<button class="tp'+(sel.ent==="d:"+d.id+"/"+t.id?" on":"")+'" data-sel="d:'+esc(d.id)+"/"+esc(t.id)+'">'+esc(t.label)+(w?' <mark>'+w+'</mark>':"")+'</button>';}).join("")+'</p>':"")+'</div>';});
- if(C)h+='<button class="hub" style="top:'+(cy-66)+'px" data-sel="d:'+esc(C.id)+'">État-major : '+(!D.board?"agents inconnus":C.agents.length?pl(C.agents.length,"agent ouvert","agents ouverts"):"aucun agent actif")+'</button>';
+ if(C)h+='<button class="hub" style="top:'+(cy-66)+'px" data-sel="d:'+esc(C.id)+'">État-major : '+(!D.board?"agents inconnus":C.agents.length?pl(C.agents.length,"agent ouvert","agents ouverts"):"au repos, démarre au besoin")+'</button>';
  if(U.wait.length+U.prs.length+U.agents.length)h+='<button class="hub un" style="top:'+(cy+40)+'px" data-sel="d:'+UN+'">Non classé : '+[U.wait.length?U.wait.length+" à régler":"",U.prs.length?U.prs.length+" PR":"",U.agents.length?pl(U.agents.length,"agent"):""].filter(Boolean).join(", ")+'</button>';
  return cols(W,772,'<svg width="1320" height="772" aria-hidden="true">'+ax+so+'</svg>'+h+orch("left:490px;top:355px;width:340px;border-radius:33px"));}
 
@@ -425,15 +439,17 @@ function say(t,ok){var e=$("#toast");e.textContent=t;e.className="toast"+(ok?"":
 function typing(){var a=document.activeElement;return !!a&&a.tagName==="INPUT";}
 async function poll(){try{var s=await api.state(rev);if(!s.same&&s.data&&s.data.items){rev=s.rev;D=s.data;if(typing())later=true;else draw();}}catch(e){}}
 async function loop(){await poll();setTimeout(loop,D?3000:400);}
-async function show(v,f){var h=await api.show(v,f);view=h.view;fmt=h.fmt;split=h.split;draw();}
+function took(h){view=h.view;fmt=h.fmt;split=h.split;pin=h.pin;}
+async function show(v,f){took(await api.show(v,f));draw();}
 async function act(d,e){var n=+d.num,r=d.repo,k=+d.n,ok,u=d.until;
  if(u==="pick"){u=drafts[d.num?"dq"+d.num:"d"+r+"#"+d.n];if(!u)return say("Choisis d'abord une date.",false);}
  if(d.do==="boss"){if(starting)return;starting=true;try{ok=await api.start_boss();}catch(x){ok="La fenêtre n'a pas pu s'ouvrir.";}starting=false;if(ok)say(ok,false);return poll();}
  if(d.do==="session"){ok=await api.open_session(d.sid);if(ok)say(ok,false);return;}
  if(d.do==="github")return api.open_pr(r,k);
  if(d.do==="quit")return api.quit();
+ if(d.do==="pin"){took(await api.pin(!pin));draw();return say(pin?"Épinglé : toujours devant les autres fenêtres.":"Désépinglé : les autres fenêtres peuvent passer devant.",true);}
  if(d.do==="reload"){say("Lecture de GitHub en cours.",true);return api.reload_prs();}
- if(d.do==="split"||d.do==="join"){split=(await (d.do==="split"?api.separate():api.reunite())).split;if(split)fmt="compact";return draw();}
+ if(d.do==="split"||d.do==="join"){split=(await (d.do==="split"?api.separate():api.reunite())).split;took(await api.hello());return draw();}
  if(d.do==="merge"){if(!e.isTrusted||busy)return;busy=r+"#"+k;draw();try{ok=await api.merge(r,k,d.sha);}catch(x){ok={ok:false,text:"La fusion n'a pas pu être demandée."};}busy=false;if(ok.ok)delete errs[r+"#"+k];else errs[r+"#"+k]=ok;await poll();draw();if(ok.ok)say(ok.text,true);return;}
  if(d.do==="reply"){if(!e.isTrusted||replying)return;var x=item(n);if(!x)return;replying=true;try{ok=await api.reply(n,x.text,d.how,(("a"+n) in drafts?drafts["a"+n]:x.draft)||"");}catch(y){ok={ok:false,text:"La réponse n'a pas pu être prise. Ton texte est gardé."};}replying=false;
   if(ok.ok){delete errs["q"+n];delete drafts["a"+n];}else errs["q"+n]=ok;later=false;await poll();draw();return;}
@@ -454,7 +470,9 @@ document.addEventListener("toggle",function(e){var k=e.target.dataset&&e.target.
 document.addEventListener("input",function(e){var k=e.target.dataset.draft;if(k)drafts[k]=e.target.value;});
 document.addEventListener("keydown",function(e){var d=e.target.dataset;if(e.key!=="Enter"||e.isComposing||!d||!d.enter)return;e.preventDefault();if(e.isTrusted&&!e.repeat&&(d.enter==="fait"||e.target.value.trim()))act({do:"reply",how:d.enter,num:d.num},e);});
 document.addEventListener("focusout",function(){if(later)setTimeout(function(){if(!typing()){later=false;draw();}},200);});
-async function start(){if(api)return;api=window.pywebview.api;var h=await api.hello();view=h.view;fmt=h.fmt;split=h.split;
- setInterval(async function(){var s=await api.hello();if(s.split!==split||s.fmt!==fmt){split=s.split;fmt=s.fmt;draw();}},1500);loop();}
+/* pywebview déplace la fenêtre. Au relâchement, sa place est gardée. */
+document.addEventListener("mousedown",function(e){if(api&&e.target.matches&&e.target.matches(".pywebview-drag-region"))window.addEventListener("mouseup",function(){setTimeout(function(){api.moved();},150);},{once:true});});
+async function start(){if(api)return;api=window.pywebview.api;took(await api.hello());
+ setInterval(async function(){var s=await api.hello();if(s.split!==split||s.fmt!==fmt||s.pin!==pin){split=s.split;fmt=s.fmt;pin=s.pin;draw();}},1500);loop();}
 draw();if(window.pywebview&&window.pywebview.api&&window.pywebview.api.hello)start();else window.addEventListener("pywebviewready",start);
 </script></body></html>
