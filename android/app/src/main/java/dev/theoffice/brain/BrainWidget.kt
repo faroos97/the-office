@@ -100,7 +100,7 @@ class BrainWidget : AppWidgetProvider() {
             }
             val s = shown!!
             v.removeAllViews(R.id.zones)
-            for (z in s.zones) {
+            for (z in reach(s.zones, fit.s, fit.w, fit.h)) {
                 val one = RemoteViews(context.packageName, R.layout.zone)
                 one.setViewLayoutMargin(R.id.zone, RemoteViews.MARGIN_LEFT, z.x * fit.s, TypedValue.COMPLEX_UNIT_DIP)
                 one.setViewLayoutMargin(R.id.zone, RemoteViews.MARGIN_TOP, z.y * fit.s, TypedValue.COMPLEX_UNIT_DIP)

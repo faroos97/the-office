@@ -12,6 +12,54 @@ import kotlin.math.sin
 /** A part of the picture that answers to a finger, in the picture's units. [go] is what it does. */
 data class Zone(val x: Float, val y: Float, val w: Float, val h: Float, val go: String, val says: String)
 
+/** The zones grown to 48 dp on the screen when the drawing is drawn at [s] of its size, inside [w] x [h]
+ *  (drawing units). Two zones that did not touch still do not: they share the gap between them. */
+private fun cut(mid: Float, from: Float, to: Float, most: Float) =
+    if (to - from < 2 * most + 1) mid else mid.coerceIn(from + most + .25f, to - most - .25f)
+
+fun reach(all: List<Zone>, s: Float, w: Float, h: Float): List<Zone> {
+    val most = 48 / s
+    val out = all.map { z ->
+        val zw = maxOf(z.w, minOf(most, w)); val zh = maxOf(z.h, minOf(most, h))
+        floatArrayOf((z.x - (zw - z.w) / 2).coerceIn(0f, w - zw), (z.y - (zh - z.h) / 2).coerceIn(0f, h - zh), zw, zh)
+    }
+    for (i in all.indices) for (j in all.indices) {
+        if (i == j) continue
+        val a = all[i]; val b = all[j]; val p = out[i]; val q = out[j]
+        val meet = minOf(p[0] + p[2], q[0] + q[2]) > maxOf(p[0], q[0]) && minOf(p[1] + p[3], q[1] + q[3]) > maxOf(p[1], q[1])
+        if (!meet) continue
+        // The gap is shared, but the one that has room gives way so the other keeps its 48 dp,
+        // and a quarter of a unit stays free on each side so rounding never joins them.
+        if (a.y + a.h <= b.y) {                       // a above b
+            val cut = cut((a.y + a.h + b.y) / 2, p[1], q[1] + q[3], most)
+            if (p[1] + p[3] > cut - .25f) p[3] = cut - .25f - p[1]
+            if (q[1] < cut + .25f) { q[3] -= cut + .25f - q[1]; q[1] = cut + .25f }
+        } else if (a.x + a.w <= b.x) {                // a left of b
+            val cut = cut((a.x + a.w + b.x) / 2, p[0], q[0] + q[2], most)
+            if (p[0] + p[2] > cut - .25f) p[2] = cut - .25f - p[0]
+            if (q[0] < cut + .25f) { q[2] -= cut + .25f - q[0]; q[0] = cut + .25f }
+        }
+    }
+    // One still short of 48 dp grows on a side where nothing is.
+    fun free(i: Int, r: FloatArray) = r[0] >= 0 && r[1] >= 0 && r[0] + r[2] <= w && r[1] + r[3] <= h &&
+        out.indices.none { j -> j != i && minOf(r[0] + r[2], out[j][0] + out[j][2]) > maxOf(r[0], out[j][0]) - .5f &&
+            minOf(r[1] + r[3], out[j][1] + out[j][3]) > maxOf(r[1], out[j][1]) - .5f }
+    for (i in out.indices) for (axis in 0..1) {
+        val p = out[i]
+        var need = most - p[2 + axis]
+        for (side in 0..1) {
+            if (need <= 0) break
+            var step = need
+            while (step > .1f) {
+                val r = p.copyOf(); r[2 + axis] += step; if (side == 0) r[axis] -= step
+                if (free(i, r)) { r.copyInto(p); need -= step; break }
+                step /= 2
+            }
+        }
+    }
+    return all.mapIndexed { i, z -> z.copy(x = out[i][0], y = out[i][1], w = out[i][2], h = out[i][3]) }
+}
+
 /** One line of what scrolls. [kind] picks the layout; [size] is in sp. */
 data class Row(val kind: String, val text: String = "", val sub: String = "", val size: Float = 15f, val top: Float = 0f,
                val icon: Int = 0, val hot: Boolean = false, val bad: Boolean = false, val go: String = "",
@@ -239,7 +287,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
     }
 
     private fun treeSmall() {
-        val at = listOf(26f to 76f, 74f to 29f, 121f to 78f)
+        val at = listOf(27f to 78f, 80f to 27f, 133f to 80f)
         pen.c.save()
         pen.c.translate(0f, drop)
         trunk(76f, 162f, 21f, 22f)
@@ -350,15 +398,18 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
     }
 
     private fun brainSmall() {
-        val at = listOf(25f to 30f, 76f to 30f, 126f to 30f, 126f to 78f, 126f to 126f, 76f to 126f, 25f to 126f, 25f to 78f)
+        // 54 apart, so each node keeps 48 dp of touch on a narrow screen; half the drop only,
+        // so the bottom row stays clear of the switch.
+        val at = listOf(26f to 26f, 80f to 26f, 134f to 26f, 134f to 80f, 134f to 134f, 80f to 134f, 26f to 134f, 26f to 80f)
+        val lift = drop / 2
         pen.c.save()
-        pen.c.translate(0f, drop)
-        side(0f, 6f, 152f, 150f)
-        net(at, 76f, 78f, .72f, curve(76, 78, 100, 90, 120, 106, 170, 104))
+        pen.c.translate(0f, lift)
+        side(0f, 6f, 160f, 154f)
+        net(at, 80f, 80f, .72f, curve(80, 80, 104, 92, 124, 108, 170, 106))
         pen.c.restore()
         hill(0f)
-        f.around.forEachIndexed { i, d -> zone(at[i].first - 24, at[i].second - 24 + drop, 48f, 48f, pick(d), said(d)) }
-        zone(52f, 54 + drop, 48f, 48f, pick(f.center), said(f.center))
+        f.around.forEachIndexed { i, d -> zone(at[i].first - 24, at[i].second - 24 + lift, 48f, 48f, pick(d), said(d)) }
+        zone(56f, 56 + lift, 48f, 48f, pick(f.center), said(f.center))
         switchSmall()
         groundFirm()
     }
@@ -673,8 +724,8 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
 
         private val BIG_ARMS = listOf(curve(187, 238, 194, 142, 104, 176, 58, 112), curve(187, 238, 178, 170, 198, 118, 180, 66),
             curve(187, 238, 180, 142, 268, 176, 314, 112))
-        private val SMALL_ARMS = listOf(curve(76, 166, 80, 104, 40, 122, 26, 76), curve(76, 166, 72, 112, 82, 70, 74, 29),
-            curve(76, 166, 72, 104, 112, 122, 121, 78))
+        private val SMALL_ARMS = listOf(curve(76, 166, 80, 104, 42, 122, 27, 78), curve(76, 166, 72, 112, 88, 70, 80, 27),
+            curve(76, 166, 72, 104, 122, 122, 133, 80))
 
         private fun svg(d: String) = Path().apply {
             for (m in Regex("([MCZ])([^MCZ]*)").findAll(d)) {
