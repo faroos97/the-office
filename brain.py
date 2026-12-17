@@ -11,7 +11,7 @@ exactly four things, never by just any next message or by silence:
   3. a checked fact: the question asks ONLY to merge pull requests it names with their
      repository, and GitHub says every one of them is merged or closed;
   4. the operator's message is a yes or a no that quotes, word for word, one question of
-     the session that receives it (close_quoted).
+     the session that receives it (read_typed, close_quoted).
 
 Forgetting to mark an answer therefore leaves one question too many on the screen, never
 one that disappeared. No model is called. Standard library only. Nothing in this file can
@@ -603,7 +603,7 @@ def brief(conn, now=None):
 # one with a precision, or with anything else around it, is left to whoever reads it.
 _QUOTED = re.compile(r'(?:(?P<en>Yes|No),\s+to\s+your\s+question(?:\s+Q(?P<n>\d+))?\s*:\s*"(?P<q>.+)"'
                      r"|(?P<fr>Oui|Non),\s+à\s+ta\s+question(?:\s+Q(?P<n2>\d+))?\s*:\s*"
-                     r"«\s*(?P<q2>.+?)\s*»)\s*\.?", re.DOTALL)
+                     r"«(?P<q2>.+)»)\s*\.?", re.DOTALL)
 
 
 def _unmarked(text):
@@ -613,25 +613,85 @@ def _unmarked(text):
                     .replace("`", "").split())
 
 
-def close_quoted(conn, prompt, session_id):
-    """Close the question this message answers by quoting it. Only an open question of the
-    same session, with exactly that text, and only when there is one; a Qnn, when there is
-    one, must be its number. The number closed, else None."""
-    m = _QUOTED.fullmatch(tree._compose(str(prompt or "")).strip())
+def close_quoted(conn, message, session_id, at):
+    """Close the question this message, sent at `at`, answers by quoting it. Only an open
+    question of the same session, with exactly that text, asked before the message, and only
+    when there is one; a Qnn, when there is one, must be its number. The number closed,
+    else None."""
+    m = _QUOTED.fullmatch(tree._compose(str(message or "")).strip())
     if not m or not session_id:
         return None
     text = _unmarked(m.group("q") or m.group("q2"))
     said = m.group("n") or m.group("n2")
     found = [r["num"] for r in conn.execute(
         "SELECT num, text FROM brain_items WHERE state='open' AND kind='question'"
-        " AND session_id=?", (session_id,)) if _unmarked(r["text"]) == text]
+        " AND session_id=? AND last_asked<=?", (session_id, at))
+        if _unmarked(r["text"]) == text]
     if len(found) != 1 or said and int(said) != found[0]:
         return None
-    return found[0] if close(conn, found[0], "reponse", m.group("en") or m.group("fr")) else None
+    answer = m.group("en") or m.group("fr")
+    return found[0] if close(conn, found[0], "reponse", answer, at) else None
+
+
+BAR = "nexa-prompt-bar"      # its buttons submit the operator's click
+TYPED_MAX = 16 * 1024 * 1024  # how far back the first reading of a conversation goes
+
+
+def _typed(line):
+    """(epoch, text) of a message of the operator, else None. The conversation says where
+    each prompt comes from, the hook's input does not: only what was typed, or clicked in
+    the prompt bar, counts. A message of another session, a notification, a scheduled
+    prompt, and anything that says nothing about its origin do not."""
+    try:
+        o = json.loads(line.decode("utf-8", "replace"))
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(o, dict) or o.get("isSidechain") or o.get("isMeta"):
+        return None
+    a = o.get("attachment")
+    if o.get("type") == "user" and isinstance(o.get("message"), dict):
+        origin, text = o.get("origin"), o["message"].get("content")
+    elif o.get("type") == "attachment" and isinstance(a, dict) \
+            and a.get("type") == "queued_command" and not a.get("isMeta") \
+            and a.get("commandMode") == "prompt":             # typed while the agent worked
+        origin, text = a.get("origin"), a.get("prompt")
+    else:
+        return None
+    if not isinstance(origin, dict) or not (origin.get("kind") == "human" or (
+            origin.get("kind") == "plugin" and origin.get("name") == BAR
+            and origin.get("asUser") is True)):
+        return None
+    if isinstance(text, list):                                # with an image, say
+        if any(not isinstance(b, dict) or b.get("type") == "tool_result" for b in text):
+            return None
+        text = "\n".join(str(b.get("text") or "") for b in text if b.get("type") == "text")
+    at = transcripts._epoch(o.get("timestamp"))
+    return (at, text) if at and isinstance(text, str) else None
+
+
+def read_typed(conn, session_id, path):
+    """Close what the operator answered by quoting, from what the conversation holds since
+    last time. Each message is read once, so a question reopened by hand stays open."""
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    key = "brain:quoted:" + session_id
+    size = os.path.getsize(path)
+    stored = get_meta(conn, key)
+    at = int(stored) if stored is not None and int(stored) <= size else max(0, size - TYPED_MAX)
+    with open(path, "rb") as f:
+        f.seek(at)
+        for line in f:
+            if not line.endswith(b"\n"):
+                break              # still being written
+            at += len(line)
+            got = _typed(line) if b"question" in line else None
+            if got:
+                close_quoted(conn, got[1], session_id, got[0])
+    set_meta(conn, key, at)
 
 
 # ---------------------------------------------------------------- called by hook.py
-def on_hook(event, session_id, cwd, transcript, last_message=None, source=None, prompt=None):
+def on_hook(event, session_id, cwd, transcript, last_message=None, source=None):
     """What one hook event does here, before and without the server. Returns the text to
     add to the context, '' for none. Only the floor manager is told anything."""
     if event not in ("SessionStart", "UserPromptSubmit", "Stop"):
@@ -640,16 +700,15 @@ def on_hook(event, session_id, cwd, transcript, last_message=None, source=None, 
     with connect(timeout=1) as conn:
         boss = get_meta(conn, "manager")
         names = aliases(cfg)
+        # before the question this turn ends on is noted: asked again, it stays open
+        if event != "SessionStart" and session_id and transcript and os.path.isfile(transcript):
+            read_typed(conn, session_id, transcript)
         if session_id == boss:
             if transcript and os.path.isfile(transcript):
                 scan(conn, session_id, transcript, names)
-            if event == "UserPromptSubmit":
-                close_quoted(conn, prompt, session_id)     # after the scan noted it
             if event == "SessionStart" and source in (None, "startup", "resume", "compact"):
                 return brief(conn)
             return ""
-        if event == "UserPromptSubmit":
-            close_quoted(conn, prompt, session_id)
         if event == "Stop" and not excluded(cwd, cfg):
             text = last_message or transcripts.facts(transcript)["text"]
             said = tree.declared(text)
