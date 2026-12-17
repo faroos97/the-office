@@ -285,7 +285,7 @@ class Answer(Base):
         self.status["agent"] = "idle"
         self.s.pump()
         self.assertEqual((self.state(), self.typed), ("failed", []))
-        x = next(x for x in self.s.refresh()["items"]["questions"] if x["num"] == self.q)
+        x = next(x for x in self.s.refresh()["items"]["depassees"] if x["num"] == self.q)
         self.assertEqual((x["draft"], x["moved"], x["state"]), ("demain", True, "open"))
         self.assertFalse(self.reply()["ok"])
         self.assertFalse(self.reply(seen="autre ?")["ok"])

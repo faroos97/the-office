@@ -51,6 +51,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PAGE = os.path.join(HERE, "widget.html")
 LOG = os.path.join(HERE, "widget.log")
 PROJECTS = os.path.join(os.path.expanduser("~"), ".claude", "projects")
+WAITS = ("permission", "decision")      # an agent that waits for the operator
 SESSIONS = os.path.join(os.path.expanduser("~"), ".claude", "sessions")
 MODES = ("default", "acceptEdits", "plan", "auto")   # never a mode that skips permissions
 START_WAIT = 90              # seconds a window we just opened has to show up
@@ -112,6 +113,109 @@ def version(run=subprocess.run):
     return {"id": "", "at": max((s[1] for s in files_stamp(files_used()) if s), default=0) // 10**9}
 
 
+def git(cwd, *args):
+    """(exit code, output) of a git command that only reads. Never raises."""
+    try:
+        r = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false",
+                            "-C", cwd, *args], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=10, creationflags=_HIDDEN)
+        return r.returncode, r.stdout or ""
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 1, ""
+
+
+def left_behind(repo, branch, sha, places, git=git):
+    """(left, sure): what this PC still has for a pull request and GitHub does not. `left`
+    is None when nothing of that branch is found in the copies near `places`, else a list:
+    commits made after `sha` (on the branch, on another local branch built on it, or in a
+    folder on no branch), what was put aside (stash), files changed or never added (what git
+    ignores does not count). `sure` is False when something could not be compared, so an
+    empty list is then no proof."""
+    out, found, sure, seen = [], False, True, set()
+    ref, remote = "refs/heads/" + branch, "refs/remotes/origin/" + branch
+
+    def say(n, one, many, where=""):
+        if n:
+            out.append("%d %s%s" % (n, many if n > 1 else one, where))
+    for place in places:
+        code, url = git(place, "remote", "get-url", "origin")
+        if code or not re.search(r"[/:]%s(\.git)?/?$" % re.escape(repo), url.strip(), re.I):
+            continue
+        code, common = git(place, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        if code or common in seen:
+            continue
+        seen.add(common)
+        known = not git(place, "cat-file", "-e", sha + "^{commit}")[0]
+        code, refs = git(place, "for-each-ref", "--format=%(refname) %(upstream)", "refs/heads")
+        sure = sure and not code
+        refs = [r.partition(" ")[::2] for r in refs.splitlines()]
+        mine = [r for r, up in refs if r == ref or up == remote]
+        if known:
+            code, on = git(place, "for-each-ref", "--contains", sha, "--format=%(refname)",
+                           "refs/heads")
+            sure = sure and not code
+            others = [r for r in on.splitlines() if r not in mine]
+        else:                                      # this copy never saw the version shown
+            others, sure = [], sure and not mine
+        found = found or bool(mine)
+        for r in mine * known:
+            code, n = git(place, "rev-list", "--count", r, "^" + sha)
+            sure = sure and not code
+            say(int(n or 0), "commit pas sur GitHub", "commits pas sur GitHub",
+                "" if r == ref else " (branche locale « %s »)" % r[11:])
+        for r in others:
+            code, n = git(place, "rev-list", "--count", r, "^" + sha, "--not", "--remotes")
+            sure = sure and not code
+            say(int(n or 0), "commit pas sur GitHub", "commits pas sur GitHub",
+                " (branche locale « %s »)" % r[11:])
+            found = found or bool(int(n or 0))
+        code, aside = git(place, "stash", "list", "--format=%gs")
+        sure = sure and not code
+        names = [r[11:] for r in mine] or [branch]
+        n = sum(a.startswith(("WIP on %s:" % b, "On %s:" % b))
+                for a in aside.splitlines() for b in names)
+        say(n, "remise de côté (git stash)", "remises de côté (git stash)")
+        found = found or n > 0
+        code, trees = git(place, "worktree", "list", "--porcelain")
+        sure = sure and not code
+        for lines in filter(None, (t.splitlines() for t in trees.split("\n\n"))):
+            folder = lines[0].partition(" ")[2]
+            if any(x.startswith("prunable") for x in lines):
+                continue                           # its folder was deleted
+            busy = _rebasing(folder, git) if "detached" in lines else None
+            if "detached" in lines and busy not in mine:
+                if busy or not known or git(folder, "merge-base", "--is-ancestor", sha, "HEAD")[0]:
+                    continue
+                found = True
+                code, n = git(folder, "rev-list", "--count", "HEAD", "^" + sha,
+                              *["^" + r for r in mine + others], "--not", "--remotes")
+                sure = sure and not code
+                say(int(n or 0), "commit pas sur GitHub", "commits pas sur GitHub",
+                    " (dossier sans branche)")
+            elif "detached" not in lines and not any("branch " + r in lines for r in mine):
+                continue
+            code, changed = git(folder, "status", "--porcelain", "--untracked-files=all")
+            sure, changed = sure and not code, changed.splitlines()
+            new = sum(c.startswith("??") for c in changed)
+            say(len(changed) - new, "fichier modifié", "fichiers modifiés")
+            say(new, "nouveau fichier jamais ajouté à git",
+                "nouveaux fichiers jamais ajoutés à git")
+    return (out if found else None), sure
+
+
+def _rebasing(folder, git):
+    """The branch a folder is in the middle of rebasing: git lists it as detached."""
+    for name in ("rebase-merge", "rebase-apply"):
+        path = git(folder, "rev-parse", "--path-format=absolute", "--git-path",
+                   name + "/head-name")[1].strip()
+        with contextlib.suppress(OSError, ValueError):
+            with open(path, encoding="utf-8") as f:
+                name = f.read().strip()
+            if name.startswith("refs/heads/"):     # else it was on no branch before either
+                return name
+    return None
+
+
 def transcript_of(sid):
     found = glob.glob(os.path.join(PROJECTS, "*", glob.escape(sid) + ".jsonl")) if sid else []
     return max(found, key=os.path.getmtime) if found else None
@@ -143,6 +247,19 @@ def find_session(sid, title=None, alive=None):
     if not found:
         return None
     return dict(found[-1], twins=sum(g["sid"] == found[-1]["sid"] for g in found) - 1)
+
+
+def sessions():
+    """{session id: status} of every open Claude Code window, from its own files."""
+    out = {}
+    for path in glob.glob(os.path.join(SESSIONS, "*.json")):
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+            with open(path, encoding="utf-8") as f:
+                s = json.load(f)
+            if s.get("sessionId") and is_claude(int(s["pid"]), s.get("procStart")) \
+                    and out.get(s["sessionId"]) != "busy":
+                out[s["sessionId"]] = s.get("status")
+    return out
 
 
 def _number(v):
@@ -210,11 +327,12 @@ class Store:
         self.read_departments()
         self.open = {}           # (repo, number) -> pull request
         self.past = {}           # (repo, number) -> MERGED | CLOSED, as GitHub answered
-        self.pr_error, self.pr_at = {}, 0
+        self.pr_error, self.pr_read, self.pr_tried = {}, {}, 0
         self.board, self.board_at = None, 0
         self.lock, self.merging = threading.RLock(), threading.Lock()
         self.snapshot, self.rev, self.refreshed = {}, "", 0
         self.starting, self.launched = threading.Lock(), 0
+        self.met = set()                # every session seen open since the start
         self.sends, self.replying = {}, threading.Lock()     # answers on their way, by number
         self.recovering, self.recovered = threading.Lock(), False
         self.building = threading.Lock()         # one refresh at a time: the last one is right
@@ -240,6 +358,11 @@ class Store:
                 agents=[], includes=[]))
         self.rules = sorted(rules, key=lambda r: not r["topic"])     # the precise one first
 
+    @property
+    def pr_at(self):
+        """When the oldest of the pull request lists was really read, 0 when one never was."""
+        return min((self.pr_read.get(r, 0) for r in self.repos), default=self.pr_tried)
+
     # -------- readings
     def read_board(self):
         try:
@@ -261,9 +384,10 @@ class Store:
                 continue
             with self.lock:
                 self.pr_error.pop(repo, None)
+                self.pr_read[repo] = now
                 self.open = {k: v for k, v in self.open.items() if k[0] != repo}
                 self.open.update({(repo, p["number"]): p for p in got})
-        self.pr_at = now
+        self.pr_tried = now
         if any(p["workflow"] for p in self.open.values()):
             with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
                 self.scopes = prs.scopes(self.run)
@@ -311,14 +435,27 @@ class Store:
                                          a.get("title"), a.get("cwd"), self.names,
                                          f["text_ts"])
 
-    def closed_agents(self):
-        """The windows the reaper closed, from its own registry, newest first."""
+    def closed_agents(self, live=None):
+        """The agents The Office started whose window is gone, newest first: closed by the
+        reaper, or by anyone else (then the date is the last line of their conversation).
+        A conversation that is open again is not closed."""
+        here = set(sessions() if live is None else live)
+        here |= {a["session_id"] for a in (self.board or {}).get("agents") or []}
+        self.met |= here
         try:
             with open(os.path.join(self.source, "reaper_registry.json"), encoding="utf-8") as f:
-                records = [r for r in json.load(f) if r.get("closed")]
+                got = {r.get("session_id") or i: r for i, r in enumerate(json.load(f))}
         except (OSError, ValueError, AttributeError):
             return []
-        out = []
+        records, out = [], []
+        for sid, r in got.items():
+            if sid in here:
+                continue
+            path = None if r.get("closed") else transcript_of(r.get("session_id"))
+            if r.get("closed"):
+                records.append(r)
+            elif path and (sid in self.met or time.time() - os.path.getmtime(path) > START_WAIT):
+                records.append(dict(r, closed=os.path.getmtime(path)))
         for r in sorted(records, key=lambda r: -r["closed"])[:30]:
             path = transcript_of(r.get("session_id"))
             said = tree.declared(transcripts.facts(path)["text"]) if path else None
@@ -357,6 +494,41 @@ class Store:
                                             "guess": 0}]
         return out
 
+    def leads(self, agents, closed):
+        """{department: {"name", "sid"}}: the lead of each department, an agent of it whose
+        name starts with the word "Chef". The open one first (of the whole department before
+        a topic, waiting for the operator, at work, then the last to move), else the last one known to have existed;
+        `sid` is None when it is not open. What is remembered is sorted again each time, so
+        a corrected rule corrects it too."""
+        def is_lead(name):
+            return isinstance(name, str) and re.match(r"chef\b", tree._key(name))
+        cwds = {a["session_id"]: a.get("cwd") for a in (self.board or {}).get("agents") or []}
+        with brain.connect() as conn:
+            try:
+                seen = json.loads(brain.get_meta(conn, "brain:leads") or "{}")
+            except ValueError:
+                seen = {}
+            seen = {k: v for k, v in seen.items() if isinstance(v, dict) and is_lead(v.get("name"))} \
+                if isinstance(seen, dict) else {}
+            out, kept = {}, dict(seen)
+            known = [(self.where(self.place(v["name"], v.get("sid"), v.get("cwd")))["dept"],
+                      v["name"]) for v in seen.values()] + [(c["dept"], c["name"]) for c in closed]
+            for d in self.departments:
+                here = [a for a in agents if a["dept"] == d["id"] and is_lead(a["title"])]
+                if here:
+                    a = max(here, key=lambda a: (not a["topic"], a["status"] in WAITS,
+                                                 a["status"] == "travaille", a["since"]))
+                    out[d["id"]] = {"name": a["title"], "sid": a["sid"]}
+                    kept[d["id"]] = dict(out[d["id"]], cwd=cwds.get(a["sid"]))
+                    continue
+                name = next((n for n in [n for dept, n in known if dept == d["id"]] + d["agents"]
+                             if is_lead(n)), None)
+                if name:
+                    out[d["id"]] = {"name": name, "sid": None}
+            if kept != seen:
+                brain.set_meta(conn, "brain:leads", json.dumps(kept))
+        return out
+
     def item_dept(self, x):
         """By its own label, else its pull requests when all agree, else its agent."""
         for known in [d["id"] for d in self.departments] + [r["id"] for r in self.rules]:
@@ -365,6 +537,8 @@ class Store:
         got = {self.open[(r, n)]["dept"] for r, n in x["refs"] if (r, n) in self.open}
         if len({g.partition("/")[0] for g in got}) == 1:
             return got.pop() if len(got) == 1 else got.pop().partition("/")[0]
+        if x["origin"] == "orchestrateur" and not got and self.cfg.get("center"):
+            return self.cfg["center"]              # the floor manager's own question
         return self.place(x["agent"], x["session_id"], x["cwd"]) \
             if x["origin"] == "agent" and not got else prs.UNSORTED
 
@@ -373,6 +547,23 @@ class Store:
         with self.building:
             self.recover()
             return self._refresh()
+
+    def went_on(self, x):
+        got = tree.declared(x["said"] or "")
+        if got and got[0] == "question":
+            return True
+        return transcripts.typed_at(transcript_of(x["session_id"])) > x["last_asked"] \
+            and not self.still_waits(x["said"])
+
+    def still_waits(self, said):
+        """Does this answer pause on the operator ("attend ta réponse")? `operator` in the
+        settings is the name agents may use instead."""
+        got = tree.declared(said or "")
+        own = self.cfg.get("operator")
+        names = "|".join(["ta", "ton", "tes", "toi"]
+                         + ([re.escape(own)] if own and isinstance(own, str) else []))
+        return bool(got) and got[0] == "pause" and bool(
+            re.search(r"\b(%s)\b" % names, got[1], re.I))
 
     def _refresh(self):
         now = time.time()
@@ -395,12 +586,23 @@ class Store:
                 if x["state"] == "open":
                     x.update(self.answerable(x, boss_sid))
                 x.pop("cwd")
+        # Left behind: the operator wrote to the agent since, or it asks something else.
+        # Another agent waking it, a pause or "done" answers nothing.
+        going = [x for x in items["questions"] if x.get("moved") and self.went_on(x)
+                 and (x["send"] or {}).get("state") not in ("waiting", "typing", "sent")]
+        items["questions"] = [x for x in items["questions"] if x not in going]
+        items["depassees"] = going
+        live = sessions()
         agents, boss = [], {"here": False}
         for a in (self.board or {}).get("agents") or []:
             got = {"sid": a["session_id"], "title": a.get("title") or a.get("name"),
                    "status": a.get("status"), "question": a.get("question"),
                    "note": a.get("note"), "text": (a.get("text") or "")[:300],
-                   "since": int(now - (a.get("wait_secs") or 0)) // 60 * 60}
+                   "since": int(now - (a.get("wait_secs") or 0)) // 60 * 60,
+                   "declared": a.get("source") == "declared",
+                   "out": brain.excluded(a.get("cwd"), self.cfg)}
+            if got["status"] == "repos" and live.get(got["sid"]) == "busy":
+                got.update(status="travaille", note=None)   # the board ages silent work
             if a.get("is_manager"):
                 boss = dict(got, here=True)
             else:
@@ -409,7 +611,7 @@ class Store:
         sid, title = self.boss_id(boss_sid)
         if not boss["here"]:
             boss["here"] = bool(live_session(sid, title))
-        boss.update(sid=sid, known=bool(sid), starting=not boss["here"]
+        boss.update(sid=sid or boss.get("sid"), known=bool(sid), starting=not boss["here"]
                     and now - self.launched < START_WAIT)
         with self.lock:
             pulls = [dict(p, **self.where(p["dept"]), wait=waits[k] if brain.postponed(waits.get(k), now) else None,
@@ -419,13 +621,24 @@ class Store:
                           and "workflow" not in self.scopes)
                      for k, p in sorted(self.open.items(), key=lambda kv: kv[1]["opened"],
                                         reverse=True)]
-        data = {"items": items, "prs": pulls, "repos": self.repos, "pr_error": self.pr_error,
+        closed = self.closed_agents(live)
+        leads = self.leads(agents, closed)
+        # An agent can wait without a question in the list: a permission, a choice on its
+        # screen, or no ÉTAT line. A declared question is the list's business, even removed.
+        asks = [dict(a, boss=a is boss) for a in [boss] * boss["here"] + agents
+                if not a.get("out") and (a.get("status") == "permission" or
+                                         a.get("status") == "decision" and not a["declared"])]
+        data = {"items": items, "asks": asks, "unread": [r for r in self.repos
+                                                         if r not in self.pr_read],
+                "prs": pulls, "repos": self.repos, "pr_error": self.pr_error,
                 "pr_at": self.pr_at, "board": self.board is not None, "agents": agents,
-                "boss": boss, "closed": self.closed_agents(),
+                "boss": boss, "closed": closed,
                 "center": str(self.cfg.get("center") or "direction"),
                 "departments": [
                     {"id": d["id"], "label": d["label"],
-                     "to_create": any(tree._key(t).startswith("chef") for t in d["to_create"]),
+                     "lead": leads.get(d["id"]),
+                     "to_create": d["id"] not in leads and any(
+                         tree._key(t).startswith("chef") for t in d["to_create"]),
                      "topics": list({r["id"]: {"id": r["id"].partition("/")[2],
                                                "label": r["topic"]}
                                      for r in self.rules if r["topic"]
@@ -498,7 +711,7 @@ class Store:
         who = self.target(x, seen)
         live = find_session(who["sid"], who["title"])
         got = {"to": who["to"], "yes_no": False, "said": "", "moved": False, "confirm": False,
-               "twins": live["twins"] if live else 0}
+               "twins": live["twins"] if live else 0, "here": bool(live)}
         if x["kind"] == "question":
             text, now = self.last_answer(who["sid"], x["text"])
             got.update(yes_no=reply.yes_no(x["text"]), confirm=reply.risky(x["text"]),
@@ -724,6 +937,18 @@ class Store:
         finally:
             self.merging.release()
 
+    def places(self):
+        """The folders where agents work or worked: where a copy of a repository can be."""
+        cwds = [a.get("cwd") for a in (self.board or {}).get("agents") or []]
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            with open(os.path.join(self.source, "reaper_registry.json"), encoding="utf-8") as f:
+                cwds += [r.get("cwd") for r in json.load(f)][::-1]
+        out = [c for c in dict.fromkeys([HERE] + cwds) if c and os.path.isdir(c)][:40]
+        for c in list(out):                        # a repository inside the folder, or above
+            with contextlib.suppress(OSError):
+                out += [f.path for f in os.scandir(c) if os.path.exists(os.path.join(f.path, ".git"))]
+        return list(dict.fromkeys(out))[:100]
+
     def _merge(self, repo, number, sha, confirm):
         pr = prs.shape(prs.fetch_one(repo, number, self.run), repo, time.time(),
                        self.rules)
@@ -740,10 +965,19 @@ class Store:
               "none": "ATTENTION : AUCUNE CI. Aucun test automatique n'a tourné sur cette PR."}
         safe = "Sécurité : vérifiée." if pr["security"]["verified"] \
             else "Sécurité : non vérifiée."
+        left, sure = left_behind(repo, pr["branch"], sha, self.places())
+        local = "Travail local : cette branche n'a pas été trouvée dans les dossiers des agents." \
+            " Rien n'est vérifié." if left is None \
+            else "ATTENTION : TRAVAIL LOCAL PAS VÉRIFIÉ. Ce PC a une copie de cette branche," \
+            " mais git n'a pas pu la comparer à GitHub." if not left and not sure \
+            else "Travail local : rien trouvé pour cette branche sur ce PC. Ce n'est pas une preuve." if not left else \
+            "ATTENTION : TRAVAIL PAS ENVOYÉ. Ce PC a encore pour cette PR : %s. Cette fusion" \
+            " ne les prendra pas." % ", ".join(left)
         if not confirm("Fusionner cette PR ?\n\nDépôt : %s\nNuméro : #%d\nTitre : %s\n\n"
-                       "Vers : %s\nVersion : %s\n%s\n%s\n\nOui (Yes) : la fusion part tout de suite."
+                       "Vers : %s\nVersion : %s\n%s\n%s\n%s\n\nOui (Yes) : la fusion part tout de suite."
                        "\nNon (No) : rien ne change." % (repo, number, pr["title"], pr["base"],
-                                                   sha[:10], ci[pr["ci"]["state"]], safe)):
+                                                   sha[:10], ci[pr["ci"]["state"]], safe,
+                                                   local)):
             return {"ok": False, "text": "Rien n'a été fusionné."}
         if time.time() - pr["fetched"] > CONFIRM_MAX:
             return {"ok": False, "text": "La confirmation est restée ouverte trop longtemps."
@@ -1239,7 +1473,7 @@ class App:
         while not self._stop:
             for step in (s.read_board, s.capture, s.refresh):
                 self._try(step)
-            if self._prs_now or time.time() - s.pr_at > PR_EVERY:
+            if self._prs_now or time.time() - s.pr_tried > PR_EVERY:
                 self._prs_now = False
                 self._try(s.read_prs)
                 self._try(s.refresh)

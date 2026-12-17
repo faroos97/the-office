@@ -441,7 +441,7 @@ def agent_question(conn, text, whole, session_id, agent, cwd, names, at=None):
     last = conn.execute("SELECT * FROM brain_items WHERE session_id=? AND kind='question'"
                         " ORDER BY num DESC LIMIT 1", (session_id,)).fetchone()
     if last and last["text"] == " ".join(text.split())[:TEXT_MAX] \
-            and (last["state"] == "closed" or not at or at <= last["last_asked"]):
+            and (not at or at <= max(last["last_asked"], last["closed"] or 0)):
         return last["num"]         # the same answer, seen again
     return add(conn, "question", text, "agent", at, session_id, agent, cwd,
                refs=resolve_refs(text, whole or text, names))

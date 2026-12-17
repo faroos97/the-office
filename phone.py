@@ -197,7 +197,7 @@ class Phone:
         """One card as it is now: open, or closed with its answer. None when unknown."""
         with self.store.lock:
             items, at = (self.store.snapshot or {}).get("items") or {}, self.store.refreshed
-        for x in [x for k in (*_GROUPS, "plus_tard") for x in items.get(k) or []]:
+        for x in [x for k in (*_GROUPS, "plus_tard", "depassees") for x in items.get(k) or []]:
             if x["num"] == num:
                 return dict(card(x), state="open", said=x.get("said") or "", at=int(at))
         for x in items.get("decisions") or []:

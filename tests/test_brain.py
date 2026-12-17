@@ -114,6 +114,17 @@ class Questions(Base):
             got = brain.items(c, NOW)
             self.assertEqual([len(got["questions"]), len(got["autres"])], [1, 1])
 
+    def test_the_same_question_after_its_answer_is_a_new_one(self):
+        with brain.connect(self.db) as c:
+            def ask(at):
+                return brain.agent_question(c, "je publie ?", "", "s2", "Essai", "C:/x", NAMES, at)
+            one = ask(NOW)
+            brain.close(c, one, "clic", "non, corrige", NOW + 60)
+            self.assertEqual([ask(None), ask(NOW), ask(NOW + 60)], [one] * 3)   # the same answer
+            two = ask(NOW + 90)
+            self.assertNotEqual(two, one)
+            self.assertEqual(ask(NOW + 90), two)
+
     def test_only_a_checked_fact_closes_a_merge_question(self):
         with brain.connect(self.db) as c:
             self.ask(c, "ÉTAT : QUESTION : je fusionne outils #40 et #42 ?")
