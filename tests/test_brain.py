@@ -559,3 +559,117 @@ class Quoted(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Relays(Base):
+    """A question of the floor manager that only sends the operator to another agent's
+    window. Invented names, a database apart."""
+    NAMES = {"chef jardin", "chef cuisine"}
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (("DB_PATH", self.db), ("config", lambda path=None: {})):
+            patch = mock.patch.object(brain, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        with brain.connect() as c:
+            c.execute("CREATE TABLE spawns (session_id TEXT, name TEXT)")
+            c.executemany("INSERT INTO spawns VALUES (?, ?)",
+                          [("s1", "Chef Jardin"), ("s2", "Chef Cuisine")])
+
+    def test_what_sends_to_another_window(self):
+        for text in ("réponds au Chef Jardin dans sa fenêtre pour les boutons",
+                     "tape « go » dans la fenêtre Chef Jardin pour la mise en ligne (PR 3)",
+                     "écris **go** dans la fenêtre du chef jardin",
+                     "puis réponds à la Chef Jardin dans sa fenêtre"):
+            self.assertEqual(brain.relay_target(text, self.NAMES), "chef jardin", text)
+        for text in ("quelle couleur veux-tu pour le site ?",
+                     "je tape « go » dans la fenêtre Chef Jardin ?",
+                     "est-ce que je réponds au Chef Jardin que oui ?",
+                     "réponds au Chef Piscine dans sa fenêtre",
+                     "peux-tu fermer l'ancienne fenêtre de l'orchestrateur ?",
+                     "Réponds à Chef Jardin : il attend ton choix",
+                     "Tu réponds au Chef Jardin oui ou non ?",
+                     "Réponds au Chef Jardin : on lance A ou B ? Je transmets.",
+                     "Le build tourne dans la fenêtre du Chef Cuisine : je merge la PR #4 ?",
+                     "Valides-tu le déploiement ? Il tourne dans la fenêtre du Chef Cuisine.",
+                     "J'ouvre la PR dans la fenêtre du Chef Cuisine, ok ?",
+                     "tape « go » dans la fenêtre Chef Jardin pour que je lance la suite",
+                     "réponds au Chef Jardin dans sa fenêtre, puis dis-moi s'il faut A ou B ?",
+                     "Écris ton prix dans la fenêtre du Chef Jardin, puis reviens me dire le"
+                     " montant.",
+                     "Clique Oui dans la fenêtre du Chef Cuisine seulement si le devis est"
+                     " sous 500 $, sinon dis-le-moi.",
+                     "tape « go » dans la fenêtre Chef Jardin et m'envoie le lien"):
+            self.assertIsNone(brain.relay_target(text, self.NAMES), text)
+
+    def stop(self, session, text, at):
+        with mock.patch.object(brain.time, "time", lambda: at):
+            brain.on_hook("Stop", session, "C:/x/site", None, text)
+
+    def test_hidden_then_closed_with_the_question_of_that_agent(self):
+        self.stop("s1", "ÉTAT : QUESTION : je garde les boutons ronds ?", NOW)
+        with brain.connect() as c:
+            self.ask(c, "ÉTAT : QUESTION : réponds au Chef Jardin dans sa fenêtre pour les"
+                        " boutons", NOW + 60)
+            self.ask(c, "ÉTAT : QUESTION : quelle couleur veux-tu ?", NOW + 70)
+            got = brain.items(c, NOW + 80)
+            self.assertEqual([x["num"] for x in got["questions"]], [3])
+            self.assertEqual([x["num"] for x in got["autres"]], [1])
+            self.assertNotIn("Q2", brain.brief(c, NOW + 80))
+            self.assertEqual(brain.settle_relays(c), [])
+            brain.close(c, 1, "reponse", "Oui", NOW + 90)
+            self.assertEqual(brain.settle_relays(c), [2])
+            row = c.execute("SELECT * FROM brain_items WHERE num=2").fetchone()
+            self.assertEqual((row["state"], row["closed_by"], row["closed"]),
+                             ("closed", "relais", NOW + 90))
+            self.assertEqual([x["num"] for x in brain.items(c, NOW + 99)["decisions"]], [1])
+
+    def test_closed_when_that_agent_next_ends_a_turn(self):
+        self.stop("s1", "C'est fait.\n\nÉTAT : FINI : les boutons sont ronds.", NOW)
+        with brain.connect() as c:
+            self.ask(c, "ÉTAT : QUESTION : tape « go » dans la fenêtre Chef Jardin pour la"
+                        " mise en ligne", NOW + 60)
+            self.assertEqual(brain.settle_relays(c), [])     # its turn ended before
+        self.stop("s2", "ÉTAT : FINI : le menu est prêt.", NOW + 90)     # another agent
+        with brain.connect() as c:
+            self.assertEqual(c.execute("SELECT state FROM brain_items WHERE num=1")
+                             .fetchone()[0], "open")
+            self.assertEqual(brain.items(c, NOW + 95)["questions"], [])
+        self.stop("s1", "En ligne.\n\nÉTAT : FINI : le site est en ligne.", NOW + 120)
+        with brain.connect() as c:
+            row = c.execute("SELECT * FROM brain_items WHERE num=1").fetchone()
+            self.assertEqual((row["state"], row["closed_by"]), ("closed", "relais"))
+
+    def test_an_answer_before_the_relay_closes_nothing(self):
+        self.stop("s1", "ÉTAT : QUESTION : je garde les boutons ronds ?", NOW)
+        with brain.connect() as c:
+            brain.close(c, 1, "reponse", "Oui", NOW + 30)
+            self.ask(c, "ÉTAT : QUESTION : réponds au Chef Jardin dans sa fenêtre", NOW + 60)
+            self.assertEqual(brain.settle_relays(c), [])
+            self.assertEqual(brain.items(c, NOW + 70)["questions"], [])
+
+    def test_a_question_for_the_operator_stays(self):
+        self.stop("s1", "ÉTAT : FINI : les boutons sont ronds.", NOW - 10)
+        with brain.connect() as c:
+            self.ask(c, "ÉTAT : QUESTION : je tape « go » dans la fenêtre Chef Jardin ?")
+            self.assertEqual(self.open(c), [1])
+
+    def test_shown_again_after_a_day_without_news(self):
+        self.stop("s1", "ÉTAT : FINI : les boutons sont ronds.", NOW - 10)
+        with brain.connect() as c:
+            self.ask(c, "ÉTAT : QUESTION : réponds au Chef Jardin dans sa fenêtre")
+            self.assertEqual(self.open(c, NOW + 60), [])
+            self.assertEqual(self.open(c, NOW + brain.RELAY_SECS + 60), [1])
+
+    def test_reopened_by_hand_stays_in_sight(self):
+        self.stop("s1", "ÉTAT : FINI : les boutons sont ronds.", NOW - 10)
+        with brain.connect() as c:
+            self.ask(c, "ÉTAT : QUESTION : réponds au Chef Jardin dans sa fenêtre")
+        self.stop("s1", "ÉTAT : FINI : les boutons sont carrés.", NOW + 60)
+        with brain.connect() as c:
+            self.assertEqual(c.execute("SELECT closed_by FROM brain_items WHERE num=1")
+                             .fetchone()[0], "relais")
+            self.assertTrue(brain.reopen(c, 1))
+            self.assertEqual(brain.settle_relays(c), [])
+            self.assertEqual(self.open(c, NOW + 90), [1])
