@@ -11,7 +11,10 @@ exactly four things, never by just any next message or by silence:
   3. a checked fact: the question asks ONLY to merge pull requests it names with their
      repository, and GitHub says every one of them is merged or closed;
   4. the operator's message is a yes or a no that quotes, word for word, one question of
-     the session that receives it (read_typed, close_quoted).
+     the session that receives it (read_typed, close_quoted);
+  5. a question of the floor manager that only sends the operator to another agent's
+     window (« réponds au Chef Jardin dans sa fenêtre ») is never shown: it closes when a
+     question of that agent closes, or when that agent next ends a turn (settle_relays).
 
 Forgetting to mark an answer therefore leaves one question too many on the screen, never
 one that disappeared. No model is called. Standard library only. Nothing in this file can
@@ -549,6 +552,85 @@ def pr_facts(conn, states, names):
     return done
 
 
+# ---------------------------------------------------------------- relayed questions
+# « réponds au Chef Jardin dans sa fenêtre … », « tape « go » dans la fenêtre Chef Jardin … »:
+# the question itself waits in that agent's window, so the copy is not shown twice.
+_RELAY = re.compile(r"\bdans\s+(?:la\s+)?fen[êe]tre\s+(?:du\s+|de\s+la\s+|de\s+l['’]|des\s+"
+                    r"|de\s+|d['’])?(?=(?P<a>.+))|\br[ée]ponds\s+(?:aux\s+|au\s+|à\s+la\s+"
+                    r"|à\s+l['’]|à\s+)(?=(?P<b>.+))", re.IGNORECASE)
+_ME = re.compile(r"(?:^|[\s(«\"'])(?:je|j['’]|on|nous)(?=[\s'’]|$)", re.IGNORECASE)
+SAID = "brain:said:"         # + an agent's name: when its last turn ended
+
+
+def name_key(name):
+    """A name compared without case, accents or signs: 'chef strategie'."""
+    plain = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode()
+    return " ".join(re.findall(r"[a-z0-9]+", plain.lower()))
+
+
+def relay_target(text, names):
+    """The name, among `names` (keys of name_key), whose window this question sends the
+    operator to; None when it asks the operator something itself. A question where the
+    floor manager speaks of what it would do (« je tape go dans la fenêtre… ») is its own."""
+    text = _unmarked(text)
+    for m in _RELAY.finditer(text):
+        if _ME.search(text[:m.start()]):
+            return None
+        words = name_key(m.group("a") or m.group("b")).split()
+        found = [n for n in names if n and words[:len(n.split())] == n.split()]
+        if found:
+            return max(found, key=len)
+    return None
+
+
+def agent_names(conn):
+    """The keys of the agents known here: those that asked something, or ended a turn."""
+    got = {name_key(r[0]) for r in conn.execute(
+        "SELECT DISTINCT agent FROM brain_items WHERE origin='agent' AND agent IS NOT NULL")}
+    got |= {r[0][len(SAID):] for r in conn.execute(
+        "SELECT key FROM meta WHERE key LIKE ?", (SAID + "%",))}
+    return got - {""}
+
+
+def relays(conn):
+    """{num: agent key} of the open questions of the floor manager that only send the
+    operator to another agent's window."""
+    names = agent_names(conn)
+    out = {}
+    for r in conn.execute("SELECT num, text FROM brain_items WHERE state='open' AND"
+                          " kind='question' AND origin='orchestrateur'"):
+        who = relay_target(r["text"], names)
+        if who:
+            out[r["num"]] = who
+    return out
+
+
+def agent_said(conn, name, at=None):
+    """Note that this agent ended a turn."""
+    key = name_key(name)
+    if key:
+        set_meta(conn, SAID + key, repr(at or time.time()))
+
+
+def settle_relays(conn, now=None):
+    """Close each relayed question its agent has settled since it was asked: one of that
+    agent's questions closed, or it ended a turn (the operator answered in its window, or it
+    had nothing open and went on). The numbers closed."""
+    done = []
+    for num, who in relays(conn).items():
+        asked = conn.execute("SELECT last_asked FROM brain_items WHERE num=?",
+                             (num,)).fetchone()[0]
+        closed = [r["closed"] for r in conn.execute(
+            "SELECT agent, closed FROM brain_items WHERE origin='agent' AND"
+            " kind='question' AND state='closed' AND closed>?", (asked,))
+            if name_key(r["agent"]) == who]
+        said = get_meta(conn, SAID + who)
+        when = min(closed) if closed else float(said) if said and float(said) > asked else None
+        if when is not None and close(conn, num, "relais", "Réglé dans sa fenêtre", when):
+            done.append(num)
+    return done
+
+
 # ---------------------------------------------------------------- reading the list
 def items(conn, now=None):
     """Everything the widget and the hook show: open questions of the floor manager in
@@ -556,8 +638,11 @@ def items(conn, now=None):
     now = now or time.time()
     out = {"questions": [], "autres": [], "blocages": [], "echeances": [], "plus_tard": [],
            "decisions": []}
+    hidden = relays(conn)          # they wait in another agent's window
     for r in conn.execute("SELECT * FROM brain_items WHERE state='open'"
                           " ORDER BY last_asked DESC, num DESC"):
+        if r["num"] in hidden:
+            continue
         x = dict(r, refs=json.loads(r["refs"]), old=now - r["last_asked"] > OLD_SECS)
         if postponed(x["remind"], now):
             out["plus_tard"].append(x)
@@ -570,7 +655,8 @@ def items(conn, now=None):
     out["echeances"].sort(key=lambda x: (x["due"] is None, x["due"] or ""))
     out["plus_tard"].sort(key=lambda x: x["remind"])
     out["decisions"] = [dict(r, refs=json.loads(r["refs"])) for r in conn.execute(
-        "SELECT * FROM brain_items WHERE state='closed' ORDER BY closed DESC LIMIT 100")]
+        "SELECT * FROM brain_items WHERE state='closed' AND closed_by IS NOT 'relais'"
+        " ORDER BY closed DESC LIMIT 100")]
     return out
 
 
@@ -715,20 +801,23 @@ def on_hook(event, session_id, cwd, transcript, last_message=None, source=None):
         if session_id == boss:
             if transcript and os.path.isfile(transcript):
                 scan(conn, session_id, transcript, names)
+            settle_relays(conn)
             if event == "SessionStart" and source in (None, "startup", "resume", "compact"):
                 return brief(conn)
             return ""
         if event == "Stop" and not excluded(cwd, cfg):
             text = last_message or transcripts.facts(transcript)["text"]
             said = tree.declared(text)
+            row = None
+            with contextlib.suppress(sqlite3.Error):     # no office tables yet
+                row = conn.execute("SELECT name FROM spawns WHERE session_id=?",
+                                   (session_id,)).fetchone()
+            name = (row and row["name"]) or transcripts.title(transcript)
             if said and said[0] == "question":
-                row = None
-                with contextlib.suppress(sqlite3.Error):     # no office tables yet
-                    row = conn.execute("SELECT name FROM spawns WHERE session_id=?",
-                                       (session_id,)).fetchone()
-                name = (row and row["name"]) or transcripts.title(transcript)
                 agent_question(conn, said[1], text, session_id, name, cwd, names,
                                ended=True)
+            agent_said(conn, name)
+        settle_relays(conn)
     return ""
 
 
