@@ -581,13 +581,21 @@ class Relays(Base):
         for text in ("réponds au Chef Jardin dans sa fenêtre pour les boutons",
                      "tape « go » dans la fenêtre Chef Jardin pour la mise en ligne (PR 3)",
                      "écris **go** dans la fenêtre du chef jardin",
-                     "Réponds à Chef Jardin : il attend ton choix"):
+                     "puis réponds à la Chef Jardin dans sa fenêtre"):
             self.assertEqual(brain.relay_target(text, self.NAMES), "chef jardin", text)
         for text in ("quelle couleur veux-tu pour le site ?",
                      "je tape « go » dans la fenêtre Chef Jardin ?",
                      "est-ce que je réponds au Chef Jardin que oui ?",
                      "réponds au Chef Piscine dans sa fenêtre",
-                     "peux-tu fermer l'ancienne fenêtre de l'orchestrateur ?"):
+                     "peux-tu fermer l'ancienne fenêtre de l'orchestrateur ?",
+                     "Réponds à Chef Jardin : il attend ton choix",
+                     "Tu réponds au Chef Jardin oui ou non ?",
+                     "Réponds au Chef Jardin : on lance A ou B ? Je transmets.",
+                     "Le build tourne dans la fenêtre du Chef Cuisine : je merge la PR #4 ?",
+                     "Valides-tu le déploiement ? Il tourne dans la fenêtre du Chef Cuisine.",
+                     "J'ouvre la PR dans la fenêtre du Chef Cuisine, ok ?",
+                     "tape « go » dans la fenêtre Chef Jardin pour que je lance la suite",
+                     "réponds au Chef Jardin dans sa fenêtre, puis dis-moi s'il faut A ou B ?"):
             self.assertIsNone(brain.relay_target(text, self.NAMES), text)
 
     def stop(self, session, text, at):
@@ -641,3 +649,22 @@ class Relays(Base):
         with brain.connect() as c:
             self.ask(c, "ÉTAT : QUESTION : je tape « go » dans la fenêtre Chef Jardin ?")
             self.assertEqual(self.open(c), [1])
+
+    def test_shown_again_after_a_day_without_news(self):
+        self.stop("s1", "ÉTAT : FINI : les boutons sont ronds.", NOW - 10)
+        with brain.connect() as c:
+            self.ask(c, "ÉTAT : QUESTION : réponds au Chef Jardin dans sa fenêtre")
+            self.assertEqual(self.open(c, NOW + 60), [])
+            self.assertEqual(self.open(c, NOW + brain.RELAY_SECS + 60), [1])
+
+    def test_reopened_by_hand_stays_in_sight(self):
+        self.stop("s1", "ÉTAT : FINI : les boutons sont ronds.", NOW - 10)
+        with brain.connect() as c:
+            self.ask(c, "ÉTAT : QUESTION : réponds au Chef Jardin dans sa fenêtre")
+        self.stop("s1", "ÉTAT : FINI : les boutons sont carrés.", NOW + 60)
+        with brain.connect() as c:
+            self.assertEqual(c.execute("SELECT closed_by FROM brain_items WHERE num=1")
+                             .fetchone()[0], "relais")
+            self.assertTrue(brain.reopen(c, 1))
+            self.assertEqual(brain.settle_relays(c), [])
+            self.assertEqual(self.open(c, NOW + 90), [1])

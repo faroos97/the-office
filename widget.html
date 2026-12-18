@@ -339,7 +339,7 @@ function detail(key){
  if(k==="phone")return phoneView();
  if(k==="list")return lists(v);
  if(k==="q"){x=item(v);if(!x)return "";
-  if(x.state==="closed")return '<p class="meta">Q'+x.num+", déjà réglé le "+day(x.closed)+", rien à faire ici, "+({orchestrateur:"notée par l'orchestrateur",clic:"réglée d'un clic",pr:"constatée sur GitHub",reponse:"réponse reçue dans la conversation",fait:"annoncée comme faite",retire:"retirée de la liste, sans prévenir personne",doublon:"regroupée"}[x.closed_by]||"")+'</p><h3>'+esc(x.text)+'</h3><p>'+(esc(x.answer)||"Fermé sans réponse. Cela ne compte pas comme un oui.")+'</p><div class="acts"><button class="b" data-do="reopen" data-num="'+x.num+'">Rouvrir</button></div>';
+  if(x.state==="closed")return '<p class="meta">Q'+x.num+", déjà réglé le "+day(x.closed)+", rien à faire ici, "+({orchestrateur:"notée par l'orchestrateur",clic:"réglée d'un clic",pr:"constatée sur GitHub",reponse:"réponse reçue dans la conversation",fait:"annoncée comme faite",retire:"retirée de la liste, sans prévenir personne",doublon:"regroupée",relais:"réglée dans la fenêtre de l'agent"}[x.closed_by]||"")+'</p><h3>'+esc(x.text)+'</h3><p>'+(esc(x.answer)||"Fermé sans réponse. Cela ne compte pas comme un oui.")+'</p><div class="acts"><button class="b" data-do="reopen" data-num="'+x.num+'">Rouvrir</button></div>';
   return '<p class="meta">'+KIND[x.kind][0]+" Q"+x.num+", "+esc(itemMeta(x))+(x.asked>1?", posée "+x.asked+" fois":"")+'</p><h3>'+esc(x.text)+'</h3>'+(x.detail?'<p class="how">'+esc(x.detail)+'</p>':x.kind==="blocage"?'<p class="meta">Personne n\'a écrit quoi faire au juste. Demande-le dans la conversation.</p>':"")+
    x.cards.map(function(r,i){return refCard(r,i===0);}).join("")+
    answer(x);}

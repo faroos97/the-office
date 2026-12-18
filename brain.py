@@ -402,6 +402,10 @@ def close(conn, num, by, answer=None, at=None):
 
 
 def reopen(conn, num):
+    row = conn.execute("SELECT closed_by FROM brain_items WHERE num=? AND state='closed'",
+                       (int(num),)).fetchone()
+    if row and row[0] == "relais":     # the operator wants to see it: never hidden again
+        set_meta(conn, SHOWN + str(int(num)), "1")
     return conn.execute("UPDATE brain_items SET state='open', closed=NULL, closed_by=NULL,"
                         " answer=NULL WHERE num=? AND state='closed'",
                         (int(num),)).rowcount == 1
@@ -555,11 +559,15 @@ def pr_facts(conn, states, names):
 # ---------------------------------------------------------------- relayed questions
 # « réponds au Chef Jardin dans sa fenêtre … », « tape « go » dans la fenêtre Chef Jardin … »:
 # the question itself waits in that agent's window, so the copy is not shown twice.
-_RELAY = re.compile(r"\bdans\s+(?:la\s+)?fen[êe]tre\s+(?:du\s+|de\s+la\s+|de\s+l['’]|des\s+"
-                    r"|de\s+|d['’])?(?=(?P<a>.+))|\br[ée]ponds\s+(?:aux\s+|au\s+|à\s+la\s+"
-                    r"|à\s+l['’]|à\s+)(?=(?P<b>.+))", re.IGNORECASE)
-_ME = re.compile(r"(?:^|[\s(«\"'])(?:je|j['’]|on|nous)(?=[\s'’]|$)", re.IGNORECASE)
+_RELAY = re.compile(r"""
+    ^(?:puis\s+|alors\s+)?(?:
+      r[ée]ponds\s+(?:aux\s+|au\s+|à\s+la\s+|à\s+l['’]|à\s+)(?P<b>[^?:]+?)\s+dans\s+sa\s+fen[êe]tre\b
+    | (?:tape|écris|ecris|entre|mets|clique|r[ée]ponds)\b[^?:]{0,40}?\bdans\s+la\s+fen[êe]tre\s+
+      (?:du\s+|de\s+la\s+|de\s+l['’]|des\s+|de\s+|d['’])?(?P<a>.+))""", re.IGNORECASE | re.VERBOSE)
+_ME = re.compile(r"\b(?:je|on|nous)\b|\bj['’]", re.IGNORECASE)
 SAID = "brain:said:"         # + an agent's name: when its last turn ended
+SHOWN = "brain:shown:"       # + a number: reopened by hand, shown from then on
+RELAY_SECS = 86400           # hidden this long at most, in case that agent never comes back
 
 
 def name_key(name):
@@ -570,17 +578,20 @@ def name_key(name):
 
 def relay_target(text, names):
     """The name, among `names` (keys of name_key), whose window this question sends the
-    operator to; None when it asks the operator something itself. A question where the
-    floor manager speaks of what it would do (« je tape go dans la fenêtre… ») is its own."""
+    operator to; None when it asks the operator something. Only an order to the operator,
+    from its first word: « réponds au X dans sa fenêtre », « tape « go » dans la fenêtre X ».
+    A question mark, or the floor manager speaking of itself (je, j', on, nous), anywhere,
+    makes it a question of its own: hiding a real question is the worse mistake."""
     text = _unmarked(text)
-    for m in _RELAY.finditer(text):
-        if _ME.search(text[:m.start()]):
-            return None
-        words = name_key(m.group("a") or m.group("b")).split()
-        found = [n for n in names if n and words[:len(n.split())] == n.split()]
-        if found:
-            return max(found, key=len)
-    return None
+    m = _RELAY.match(text)
+    if not m or "?" in text or _ME.search(text):
+        return None
+    if m.group("b") is not None:
+        key = name_key(m.group("b"))
+        return key if key in names else None
+    words = name_key(m.group("a")).split()
+    found = [n for n in names if n and words[:len(n.split())] == n.split()]
+    return max(found, key=len) if found else None
 
 
 def agent_names(conn):
@@ -592,13 +603,18 @@ def agent_names(conn):
     return got - {""}
 
 
-def relays(conn):
+def relays(conn, now=None):
     """{num: agent key} of the open questions of the floor manager that only send the
-    operator to another agent's window."""
+    operator to another agent's window. With `now`, only those to hide: asked less than
+    RELAY_SECS ago, and not reopened by hand."""
     names = agent_names(conn)
+    shown = {r[0][len(SHOWN):] for r in conn.execute(
+        "SELECT key FROM meta WHERE key LIKE ?", (SHOWN + "%",))}
     out = {}
-    for r in conn.execute("SELECT num, text FROM brain_items WHERE state='open' AND"
-                          " kind='question' AND origin='orchestrateur'"):
+    for r in conn.execute("SELECT num, text, last_asked FROM brain_items WHERE state='open'"
+                          " AND kind='question' AND origin='orchestrateur'"):
+        if str(r["num"]) in shown or now and now - r["last_asked"] > RELAY_SECS:
+            continue
         who = relay_target(r["text"], names)
         if who:
             out[r["num"]] = who
@@ -638,7 +654,7 @@ def items(conn, now=None):
     now = now or time.time()
     out = {"questions": [], "autres": [], "blocages": [], "echeances": [], "plus_tard": [],
            "decisions": []}
-    hidden = relays(conn)          # they wait in another agent's window
+    hidden = relays(conn, now)     # they wait in another agent's window
     for r in conn.execute("SELECT * FROM brain_items WHERE state='open'"
                           " ORDER BY last_asked DESC, num DESC"):
         if r["num"] in hidden:
