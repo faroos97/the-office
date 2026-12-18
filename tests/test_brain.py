@@ -595,7 +595,12 @@ class Relays(Base):
                      "Valides-tu le déploiement ? Il tourne dans la fenêtre du Chef Cuisine.",
                      "J'ouvre la PR dans la fenêtre du Chef Cuisine, ok ?",
                      "tape « go » dans la fenêtre Chef Jardin pour que je lance la suite",
-                     "réponds au Chef Jardin dans sa fenêtre, puis dis-moi s'il faut A ou B ?"):
+                     "réponds au Chef Jardin dans sa fenêtre, puis dis-moi s'il faut A ou B ?",
+                     "Écris ton prix dans la fenêtre du Chef Jardin, puis reviens me dire le"
+                     " montant.",
+                     "Clique Oui dans la fenêtre du Chef Cuisine seulement si le devis est"
+                     " sous 500 $, sinon dis-le-moi.",
+                     "tape « go » dans la fenêtre Chef Jardin et m'envoie le lien"):
             self.assertIsNone(brain.relay_target(text, self.NAMES), text)
 
     def stop(self, session, text, at):

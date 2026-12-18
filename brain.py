@@ -564,7 +564,7 @@ _RELAY = re.compile(r"""
       r[ée]ponds\s+(?:aux\s+|au\s+|à\s+la\s+|à\s+l['’]|à\s+)(?P<b>[^?:]+?)\s+dans\s+sa\s+fen[êe]tre\b
     | (?:tape|écris|ecris|entre|mets|clique|r[ée]ponds)\b[^?:]{0,40}?\bdans\s+la\s+fen[êe]tre\s+
       (?:du\s+|de\s+la\s+|de\s+l['’]|des\s+|de\s+|d['’])?(?P<a>.+))""", re.IGNORECASE | re.VERBOSE)
-_ME = re.compile(r"\b(?:je|on|nous)\b|\bj['’]", re.IGNORECASE)
+_ME = re.compile(r"\b(?:je|on|nous|me|moi)\b|\b[jm]['’]", re.IGNORECASE)
 SAID = "brain:said:"         # + an agent's name: when its last turn ended
 SHOWN = "brain:shown:"       # + a number: reopened by hand, shown from then on
 RELAY_SECS = 86400           # hidden this long at most, in case that agent never comes back
@@ -580,7 +580,8 @@ def relay_target(text, names):
     """The name, among `names` (keys of name_key), whose window this question sends the
     operator to; None when it asks the operator something. Only an order to the operator,
     from its first word: « réponds au X dans sa fenêtre », « tape « go » dans la fenêtre X ».
-    A question mark, or the floor manager speaking of itself (je, j', on, nous), anywhere,
+    A question mark, or the floor manager speaking of itself (je, j', on, nous, me, m',
+    moi), anywhere,
     makes it a question of its own: hiding a real question is the worse mistake."""
     text = _unmarked(text)
     m = _RELAY.match(text)
@@ -631,7 +632,8 @@ def agent_said(conn, name, at=None):
 def settle_relays(conn, now=None):
     """Close each relayed question its agent has settled since it was asked: one of that
     agent's questions closed, or it ended a turn (the operator answered in its window, or it
-    had nothing open and went on). The numbers closed."""
+    had nothing open and went on). The numbers closed. One shown again after RELAY_SECS
+    closes the same way, at that agent's next turn."""
     done = []
     for num, who in relays(conn).items():
         asked = conn.execute("SELECT last_asked FROM brain_items WHERE num=?",
