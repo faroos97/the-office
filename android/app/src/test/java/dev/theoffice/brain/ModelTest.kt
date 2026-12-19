@@ -23,8 +23,12 @@ class ModelTest {
     @Test fun theLinesBeforeAQuestionAreReadWithoutTrust() {
         val c = Card.of(JSONObject("""{"num":9,"kind":"question","text":"lequel ?","asked":1700000000.5,
             "before":["1. Relancer","",null,"2. Finir","3","4","5","6","7","8","9"]}"""))
-        assertEquals(listOf("1. Relancer", "2. Finir", "3", "4", "5", "6", "7", "8"), c.before)
+        assertEquals(listOf("2. Finir", "3", "4", "5", "6", "7", "8", "9"), c.before)   // the last ones, as the server keeps them
         assertEquals(1700000000L, c.asked)
+        val long = Card.of(JSONObject().put("before", org.json.JSONArray(List(8) { "x".repeat(400) })))
+        assertEquals(5, long.before.size)
+        assertTrue(long.before.all { it.length == 240 })
+        assertEquals(9, Look.asked("qd:9")); assertEquals(9, Look.asked("q:9")); assertNull(Look.asked("dq:9"))
         val none = Card.of(JSONObject("""{"num":2,"kind":"question","text":"b"}"""))
         assertEquals(emptyList<String>(), none.before)
         assertEquals(0L, none.asked)

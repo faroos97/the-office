@@ -83,7 +83,11 @@ def connect(path=None, timeout=10):
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(_DDL)
         if "before" not in {r[1] for r in conn.execute("PRAGMA table_info(brain_items)")}:
-            conn.execute("ALTER TABLE brain_items ADD COLUMN before TEXT")   # older databases
+            try:                                                # older databases
+                conn.execute("ALTER TABLE brain_items ADD COLUMN before TEXT")
+            except sqlite3.OperationalError as e:               # another program added it first
+                if "duplicate column" not in str(e):
+                    raise
         with conn:
             yield conn
     finally:
@@ -305,6 +309,17 @@ BEFORE_MAX = 1200            # characters all of them keep
 _RULE = re.compile(r"\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*")
 # Any absolute path, where hide() masks only those of a user's folder: a phone shows none.
 _PATH = re.compile(r"(?<![\w])[A-Za-z]:[\\/][^\s«»\"'`<>|()]*|(?<![\w.:/\\])/(?:[\w.-]+/)+[\w.-]*")
+# A long word that may hold a key, slashes included (hide() reads it in pieces).
+_KEYISH = re.compile(r"[A-Za-z0-9_+=/.-]{20,}")
+_WARY = re.compile(r"\b(?:bearer|authori[sz]ation|password|passwd|mot de passe|token|jeton|secret"
+                   r"|api[ _-]?key|private key|cl[ée] (?:priv[ée]e|secr[èe]te|d'api))\b", re.IGNORECASE)
+
+
+def _unsafe(words):
+    """Could this line give away a secret or a private path? Then the phone gets none of it:
+    a masked half of a key or of a path is still half of it."""
+    return hide(words) != words or bool(_PATH.search(words)) or bool(_WARY.search(words)) \
+        or any(_random(w) for w in _KEYISH.findall(words) if "://" not in w)
 
 
 def lines_before(whole, detail=None):
@@ -322,17 +337,18 @@ def lines_before(whole, detail=None):
         if words.startswith(("```", "~~~")):
             fenced = not fenced
             continue
-        if fenced or not words or words.startswith(">") or _RULE.fullmatch(words) or marks(words):
-            continue
+        if fenced or not words or words.startswith(">") or _RULE.fullmatch(words) or marks(words) \
+                or (ln[:1] == "\t" or ln.startswith("    ")) and not re.match(r"([-*•+]|\d+[.)])\s", words):
+            continue                                            # indented lines are code too
         if words.startswith("|"):
             words = " · ".join(c.strip() for c in words.strip("|").split("|") if c.strip())
         bullet = re.match(r"[-*•+]\s+", words)
         words = re.sub(r"^#{1,6}\s+", "", words[bullet.end():] if bullet else words)
+        words = re.sub(r"`[^`]*`", "…", words)                 # inline code: never shown
         words = " ".join(transcripts.plain(words.replace("**", "").replace("__", "")
                                            .replace("`", "")).split())
-        if words:
-            out.append(("• " if bullet else "") + _short(_PATH.sub(HIDDEN, hide(words)),
-                                                          BEFORE_LINE))
+        if words.strip(" …:") and not _unsafe(words):
+            out.append(("• " if bullet else "") + _short(words, BEFORE_LINE))
     out = out[-BEFORE_LINES:]
     while out and sum(map(len, out)) > BEFORE_MAX:
         out.pop(0)

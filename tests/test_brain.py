@@ -720,6 +720,20 @@ class Before(Base):
             self.assertNotIn(gone, whole)
         self.assertIn("https://github.com/exemple/site/pull/3", whole)
 
+    def test_a_line_with_half_a_secret_or_path_goes_whole(self):
+        key = "/".join(("Xq7", "Lm9+Rt2Pz8", "Kw3Nv5Bc1Yd6Hf0Jg4Ss2Ee9U"))   # made up, built here
+        text = ("Voici :\nLe fichier est dans C:\\Users\\x\\Mon Dossier\\cle.txt\n"
+                "Ou « C:/Program Files/App/reglage.ini »\nLa clé %s marche\n"
+                "Lance `curl -H 'Authorization: Bearer abcdefghijklmnop'` puis regarde\n"
+                "On passe le jeton abcdefghij au serveur\n"
+                "    make deploy\n    - un point\n"
+                "1. Relancer les devis\n\nÉTAT : QUESTION : lequel ?" % key)
+        got = brain.lines_before(text)
+        whole = " ".join(got)
+        for gone in ("Dossier", "Files", "Rt2Pz8", "Bearer", "abcdefghij", "make deploy", "jeton"):
+            self.assertNotIn(gone, whole)
+        self.assertEqual(got, ["Voici :", "Lance … puis regarde", "• un point", "1. Relancer les devis"])
+
     def test_stored_with_the_question_and_read_by_the_list(self):
         with brain.connect(self.db) as c:
             self.ask(c, self.FIVE)

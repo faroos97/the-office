@@ -87,7 +87,7 @@ class BrainWidget : AppWidgetProvider() {
         fun facts(context: Context, id: Int, reading: Boolean): Facts {
             val b = Brain.of(context)
             val look = b.look(id)
-            val num = look.open.lastOrNull()?.takeIf { it.startsWith("q:") }?.drop(2)?.toIntOrNull() ?: 0
+            val num = Look.asked(look.open.lastOrNull()) ?: 0
             return Facts(b.board().takeIf { b.paired }, b.paired, b.removed, b.problem, b.given, b.shut(num), look,
                 System.currentTimeMillis() / 1000, reading)
         }
@@ -248,7 +248,7 @@ class Tap : BroadcastReceiver() {
                 brain.look(id, brain.look(id).go(go))
                 BrainWidget.draw(context, reading = go == "read", moved = true)
                 val old = System.currentTimeMillis() / 1000 - (brain.board()?.time ?: 0)
-                if (brain.paired && (go == "read" || go.startsWith("q:") || go.startsWith("dq:") || old > 60)) brain.refresh()
+                if (brain.paired && (go == "read" || go.startsWith("q:") || go.startsWith("qd:") || go.startsWith("dq:") || old > 60)) brain.refresh()
             } finally {
                 wait.finish()
             }

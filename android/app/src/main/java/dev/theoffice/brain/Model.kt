@@ -44,6 +44,14 @@ data class Card(
     val ways get() = if (!question) listOf("fait") else if (yesNo) listOf("oui", "non", "texte") else listOf("texte")
 
     companion object {
+        /** The lines before a question, kept as the server caps them: no trust in what came. */
+        fun lines(a: org.json.JSONArray?): List<String> {
+            val out = (0 until (a?.length() ?: 0)).mapNotNull { i -> a!!.takeUnless { it.isNull(i) }?.optString(i)?.takeIf(String::isNotBlank)?.take(240) }
+                .takeLast(8).toMutableList()
+            while (out.sumOf { it.length } > 1200) out.removeAt(0)
+            return out
+        }
+
         fun of(d: JSONObject) = Card(
             d.optInt("num"), d.text("kind"), d.text("text"), d.text("detail"), d.text("due"),
             d.text("to"), d.text("who"), d.optBoolean("yes_no"),
@@ -53,7 +61,7 @@ data class Card(
             d.optJSONObject("send")?.let { Send(it.text("state"), it.text("note"), it.text("say"), it.text("to")) },
             d.text("state") == "closed", d.text("answer"), d.text("dept"), d.optDouble("created", 0.0).toLong(),
             d.text("why"), d.optLong("closed"),
-            d.optJSONArray("before").let { a -> (0 until (a?.length() ?: 0)).mapNotNull { i -> a!!.takeUnless { it.isNull(i) }?.optString(i)?.takeIf(String::isNotBlank) } }.take(8),
+            lines(d.optJSONArray("before")),
             d.optDouble("asked", 0.0).toLong())
     }
 }
@@ -195,6 +203,10 @@ data class Look(val view: String = "moi", val open: List<String> = emptyList(), 
     fun json(): JSONObject = JSONObject().put("view", view).put("open", JSONArray(open)).put("q", q).put("d", d)
 
     companion object {
+        /** The question a page shows, itself or its detail: "q:12" and "qd:12" are 12. */
+        fun asked(open: String?): Int? =
+            open?.takeIf { it.startsWith("q:") || it.startsWith("qd:") }?.substringAfter(':')?.toIntOrNull()
+
         fun of(text: String?): Look = try {
             val d = JSONObject(text ?: "{}")
             Look(if (d.optString("view") == "ent") "ent" else "moi",

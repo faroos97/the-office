@@ -722,6 +722,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
 
     /** The lines of the message that asks, under who asked and when. Retour leads back to the question. */
     private fun detail(num: Int) {
+        if (f.given.any { it.num == num }) return question(num)      // already answered here: never twice
         val c = f.card(num)?.takeIf { it.before.isNotEmpty() && it.send?.going != true && !it.moved } ?: return question(num)
         val who = c.who.ifEmpty { c.to }.ifEmpty { f.name(c.dept).label }
         val at = if (c.asked > 0) hour(c.asked) else "il y a ${f.since(c.created)}"
