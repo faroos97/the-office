@@ -139,7 +139,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
     /** The ground is blue only when what it shows waits for the operator. */
     private val hot = f.paired && !f.old && when {
         open == null -> if (me) f.chosen != null else f.waits(f.dept.id).isNotEmpty()
-        open.startsWith("q:") -> f.waiting.any { it.num == open.num() }
+        open.startsWith("q:") || open.startsWith("qd:") -> f.waiting.any { it.num == open.num() }
         open.startsWith("dep:") -> f.waits(open.drop(4)).isNotEmpty()
         open == "att" -> f.waiting.isNotEmpty()
         else -> false
@@ -626,6 +626,7 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
         val key = o.substringBefore(':'); val arg = o.substringAfter(':', "")
         when (key) {
             "q" -> question(o.num())
+            "qd" -> detail(o.num())
             "dep" -> {
                 val d = f.name(arg)
                 rise({ endCell(d.id) }, back(), title(d.label, if (!f.known) "État des agents inconnu" else "${d.busy} au travail sur ${d.agents.size}") +
@@ -711,9 +712,24 @@ class Scene(private val f: Facts, private val pen: Pen, private val w: Float, pr
         fun made(q: Float, d: Float) = listOf(Row("who", "${c.who.ifEmpty { c.to }.ifEmpty { f.name(c.dept).label }}, depuis ${f.since(c.created)}", size = 14f),
             Row("title", c.text, size = q, top = if (big) 4f else 3f), Row("body", why, size = d, top = if (big) 8f else 3f))
         val tries = if (!big) listOf(16f to 15f) else if (c.text.length < 70) listOf(26f to 18f, 22f to 18f, 18f to 15f) else listOf(22f to 18f, 18f to 15f)
-        val all = tries.map { (q, d) -> made(q, d) }
+        // The message the question ends, a touch away: « lequel de ces 5 points ? » says which.
+        val more = listOfNotNull(Row("item", "Détails", "${Words.count(c.before.size, "ligne")} de son message",
+            icon = R.drawable.ic_ask, go = "qd:${c.num}", top = 8f).takeIf { c.before.isNotEmpty() })
+        val all = tries.map { (q, d) -> made(q, d) + more }
         val body = all.firstOrNull { tall(it) <= place } ?: all[min(1, all.size - 1)]
         rise({ endTree(Fruit(num, if (c.question) "?" else "!", "", 0, if (f.old) "old" else "")) }, back(), body, ways(c), dead = f.old, must = true)
+    }
+
+    /** The lines of the message that asks, under who asked and when. Retour leads back to the question. */
+    private fun detail(num: Int) {
+        val c = f.card(num)?.takeIf { it.before.isNotEmpty() && it.send?.going != true && !it.moved } ?: return question(num)
+        val who = c.who.ifEmpty { c.to }.ifEmpty { f.name(c.dept).label }
+        val at = if (c.asked > 0) hour(c.asked) else "il y a ${f.since(c.created)}"
+        val small = if (big) 18f else 15f
+        rise({ endTree(Fruit(num, if (c.question) "?" else "!", "", 0, if (f.old) "old" else "")) }, back(),
+            listOf(Row("who", "$who, $at", size = 14f), Row("title", c.text, size = if (big) 20f else 16f, top = 4f)) +
+                c.before.mapIndexed { i, line -> Row("body", line, size = small, top = if (i == 0) 10f else 4f) },
+            ways(c), dead = f.old, must = true)
     }
 
     private fun hour(at: Long) = Words.at(at + (f.board?.shift ?: 0), f.now).let { if (" à " in it) "le $it" else "à $it" }

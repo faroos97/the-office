@@ -220,6 +220,16 @@ class Context(Phone):
         self.assertEqual((x["num"], x["detail"]), (self.q, "La page est prête."))
         self.assertNotEqual(x["seal"], seal)
 
+    def test_the_lines_before_the_question_come_with_it(self):
+        self.assertEqual(self.cards()["questions"][0]["before"], [])
+        with brain.connect() as c:
+            c.execute("UPDATE brain_items SET before=? WHERE num=?",
+                      (json.dumps(["1. Relancer", "2. Finir le devis"]), self.q))
+        self.s.refresh()
+        for x in (self.cards()["questions"][0], self.card()):
+            self.assertEqual(x["before"], ["1. Relancer", "2. Finir le devis"])
+            self.assertTrue(x["asked"])
+
     def test_nothing_that_looks_like_a_secret_leaves(self):
         key = "ghp_" + "a1B2" * 6
         with brain.connect() as c:

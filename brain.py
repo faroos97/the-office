@@ -61,7 +61,8 @@ CREATE TABLE IF NOT EXISTS brain_items (
   due TEXT,                                -- local time, YYYY-MM-DD[ HH:MM]
   state TEXT NOT NULL DEFAULT 'open',      -- open|closed
   remind TEXT,                             -- postponed until this local date
-  closed REAL, closed_by TEXT, answer TEXT -- closed_by: orchestrateur|clic|pr
+  closed REAL, closed_by TEXT, answer TEXT, -- closed_by: orchestrateur|clic|pr
+  before TEXT                              -- JSON: the lines of the message before its ÉTAT line
 );
 CREATE INDEX IF NOT EXISTS ix_brain_state ON brain_items(state);
 -- "Attendre" on one pull request
@@ -81,6 +82,8 @@ def connect(path=None, timeout=10):
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(_DDL)
+        if "before" not in {r[1] for r in conn.execute("PRAGMA table_info(brain_items)")}:
+            conn.execute("ALTER TABLE brain_items ADD COLUMN before TEXT")   # older databases
         with conn:
             yield conn
     finally:
@@ -296,6 +299,48 @@ def context(whole, question):
     return text
 
 
+BEFORE_LINES = 8             # lines of a message kept before its ÉTAT line
+BEFORE_LINE = 240            # characters a line keeps
+BEFORE_MAX = 1200            # characters all of them keep
+_RULE = re.compile(r"\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*")
+# Any absolute path, where hide() masks only those of a user's folder: a phone shows none.
+_PATH = re.compile(r"(?<![\w])[A-Za-z]:[\\/][^\s«»\"'`<>|()]*|(?<![\w.:/\\])/(?:[\w.-]+/)+[\w.-]*")
+
+
+def lines_before(whole, detail=None):
+    """The last lines of a message just before its ÉTAT line, as a person reads them: what
+    a question like « lequel de ces 5 points ? » points to. Lists keep their number or get a
+    bullet, a table row its cells; code blocks, quotes and marks are left out, and anything
+    that looks like a secret or a private path is masked. None when the message has no
+    ÉTAT line, nothing before it, or only the context already kept (`detail`)."""
+    whole = tree._compose(str(whole or "")).replace("\r", "").rstrip()
+    if tree.declared(whole) is None:
+        return None
+    out, fenced = [], False
+    for ln in whole.rpartition("\n")[0].split("\n"):
+        words = ln.strip()
+        if words.startswith(("```", "~~~")):
+            fenced = not fenced
+            continue
+        if fenced or not words or words.startswith(">") or _RULE.fullmatch(words) or marks(words):
+            continue
+        if words.startswith("|"):
+            words = " · ".join(c.strip() for c in words.strip("|").split("|") if c.strip())
+        bullet = re.match(r"[-*•+]\s+", words)
+        words = re.sub(r"^#{1,6}\s+", "", words[bullet.end():] if bullet else words)
+        words = " ".join(transcripts.plain(words.replace("**", "").replace("__", "")
+                                           .replace("`", "")).split())
+        if words:
+            out.append(("• " if bullet else "") + _short(_PATH.sub(HIDDEN, hide(words)),
+                                                          BEFORE_LINE))
+    out = out[-BEFORE_LINES:]
+    while out and sum(map(len, out)) > BEFORE_MAX:
+        out.pop(0)
+    if not out or " ".join(out) == " ".join(str(detail or "").split()):
+        return None
+    return out
+
+
 # ---------------------------------------------------------------- the same question again
 def _words(text):
     flat = unicodedata.normalize("NFD", str(text or "").casefold())
@@ -366,12 +411,13 @@ def _merge_refs(old, new):
 
 
 def add(conn, kind, text, origin, at=None, session_id=None, agent=None, cwd=None,
-        detail=None, due=None, refs=None, dept=None):
+        detail=None, due=None, refs=None, dept=None, before=None):
     """Put one item on the list, or note that an open one was asked again. The number."""
     text = transcripts.plain(" ".join(str(text or "").split()))[:TEXT_MAX]
     if not text or kind not in KINDS:
         return None
     at, refs = at or time.time(), refs or []
+    before = json.dumps(before, ensure_ascii=False) if before else None
     if kind == "question":
         for r in conn.execute("SELECT * FROM brain_items WHERE state='open' AND"
                               " kind='question' AND origin=? AND (origin='orchestrateur' OR"
@@ -382,15 +428,15 @@ def add(conn, kind, text, origin, at=None, session_id=None, agent=None, cwd=None
                 if at > r["last_asked"]:
                     conn.execute("UPDATE brain_items SET text=?, detail=?, refs=?,"
                                  " asked=asked+1, last_asked=?, session_id=?,"
-                                 " agent=COALESCE(?, agent) WHERE num=?",
+                                 " agent=COALESCE(?, agent), before=? WHERE num=?",
                                  (text, detail, json.dumps(_merge_refs(old, refs)), at,
-                                  session_id, agent, r["num"]))
+                                  session_id, agent, before, r["num"]))
                 return r["num"]
     return conn.execute(
         "INSERT INTO brain_items (kind, origin, text, detail, session_id, agent, cwd, dept,"
-        " refs, created, last_asked, due) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        " refs, created, last_asked, due, before) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (kind, origin, text, detail, session_id, agent, cwd, dept, json.dumps(refs),
-         at, at, due)).lastrowid
+         at, at, due, before)).lastrowid
 
 
 def close(conn, num, by, answer=None, at=None):
@@ -475,8 +521,9 @@ def read_answer(conn, text, at, session_id, names):
             postpone(conn, num, rest)
     said = tree.declared(text)
     if said and said[0] == "question":
+        why = context(text, said[1])
         add(conn, "question", said[1], "orchestrateur", at, session_id, "Orchestrateur",
-            detail=context(text, said[1]), refs=resolve_refs(said[1], text, names))
+            detail=why, refs=resolve_refs(said[1], text, names), before=lines_before(text, why))
 
 
 def scan(conn, session_id, path, names, since=None):
@@ -530,13 +577,19 @@ def agent_question(conn, text, whole, session_id, agent, cwd, names, at=None, en
         if last["state"] == "open" and not last["detail"]:     # noted before contexts were kept
             conn.execute("UPDATE brain_items SET detail=? WHERE num=?",
                          (context(whole, text), last["num"]))
+        if last["state"] == "open" and not last["before"] and whole:
+            got = lines_before(whole, last["detail"] or context(whole, text))
+            if got:
+                conn.execute("UPDATE brain_items SET before=? WHERE num=?",
+                             (json.dumps(got, ensure_ascii=False), last["num"]))
         if ended:                  # so that the answer to the asking before cannot close it
             conn.execute("UPDATE brain_items SET last_asked=? WHERE num=? AND state='open'",
                          (time.time(), last["num"]))
         return last["num"]         # the same answer, seen again
+    why = context(whole, text)
     return add(conn, "question", text, "agent", at, session_id, agent, cwd,
-               detail=context(whole, text),
-               refs=resolve_refs(text, whole or text, names))
+               detail=why, refs=resolve_refs(text, whole or text, names),
+               before=lines_before(whole, why))
 
 
 def pr_facts(conn, states, names):
@@ -661,7 +714,8 @@ def items(conn, now=None):
                           " ORDER BY last_asked DESC, num DESC"):
         if r["num"] in hidden:
             continue
-        x = dict(r, refs=json.loads(r["refs"]), old=now - r["last_asked"] > OLD_SECS)
+        x = dict(r, refs=json.loads(r["refs"]), old=now - r["last_asked"] > OLD_SECS,
+                 before=_before(r["before"]))
         if postponed(x["remind"], now):
             out["plus_tard"].append(x)
         elif x["kind"] == "question":
@@ -676,6 +730,15 @@ def items(conn, now=None):
         "SELECT * FROM brain_items WHERE state='closed' AND closed_by IS NOT 'relais'"
         " ORDER BY closed DESC LIMIT 100")]
     return out
+
+
+def _before(stored):
+    """The stored lines before a question, as a list: [] when there are none or they do not read."""
+    try:
+        got = json.loads(stored) if stored else []
+    except ValueError:
+        return []
+    return [str(x) for x in got][:BEFORE_LINES] if isinstance(got, list) else []
 
 
 def _short(text, n):
