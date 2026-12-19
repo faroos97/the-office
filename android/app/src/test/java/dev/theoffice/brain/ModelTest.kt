@@ -20,6 +20,28 @@ class ModelTest {
          "echeances":[{"num":5,"kind":"echeance","text":"e","due":"2030-01-31 09:00"}],
          "prs":[{"repo":"exemple/site","number":7,"title":"t","ci":"ok","url":"https://evil.example/"}]}"""), got)
 
+    @Test fun theLinesBeforeAQuestionAreReadWithoutTrust() {
+        val c = Card.of(JSONObject("""{"num":9,"kind":"question","text":"lequel ?","asked":1700000000.5,
+            "before":["1. Relancer","",null,"2. Finir","3","4","5","6","7","8","9"]}"""))
+        assertEquals(listOf("2. Finir", "3", "4", "5", "6", "7", "8", "9"), c.before)   // the last ones, as the server keeps them
+        assertEquals(1700000000L, c.asked)
+        val long = Card.of(JSONObject().put("before", org.json.JSONArray(List(8) { "x".repeat(400) })))
+        assertEquals(5, long.before.size)
+        assertTrue(long.before.all { it.length == 240 })
+        assertEquals(9, Look.asked("qd:9")); assertEquals(9, Look.asked("q:9")); assertNull(Look.asked("dq:9"))
+        val none = Card.of(JSONObject("""{"num":2,"kind":"question","text":"b"}"""))
+        assertEquals(emptyList<String>(), none.before)
+        assertEquals(0L, none.asked)
+    }
+
+    @Test fun theDetailOpensOverItsQuestionAndRetourLeadsBack() {
+        val l = Look().go("q:9").go("qd:9")
+        assertEquals(listOf("q:9", "qd:9"), l.open)
+        assertEquals(listOf("q:9"), l.go("back").open)
+        val e = Look(view = "ent", open = listOf("q:9", "qd:9"))
+        assertEquals(e, e.answered(9))
+    }
+
     @Test fun theOldestQuestionFirst() {
         val b = Board.of(JSONObject("""
             {"now":10,"at":10,"questions":[{"num":1,"kind":"question","text":"a","created":300,"dept":"site"},

@@ -175,6 +175,11 @@ def card(x):
     out["prs"] = [{"repo": c["repo"], "number": c["number"], "state": c["state"]}
                   for c in x.get("cards") or []]
     out["seal"] = seal(x)
+    before = [str(ln)[:240] for ln in (x.get("before") or [])][-8:]  # brain.BEFORE_LINE(S)
+    while sum(map(len, before)) > 1200:                                # brain.BEFORE_MAX
+        before.pop(0)
+    out["before"] = before
+    out["asked"] = x.get("last_asked")
     return out
 
 

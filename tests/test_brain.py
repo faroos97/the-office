@@ -673,3 +673,103 @@ class Relays(Base):
             self.assertTrue(brain.reopen(c, 1))
             self.assertEqual(brain.settle_relays(c), [])
             self.assertEqual(self.open(c, NOW + 90), [1])
+
+
+class Before(Base):
+    """The lines of a message just before its ÉTAT line. Invented messages, a database apart."""
+    FIVE = ("Il reste cinq points :\n\n1. **Relancer** les courriels\n2. Finir le devis\n"
+            "3. Revoir le logo\n4. Envoyer la facture\n5. Ranger le dossier\n\n"
+            "Je te conseille le 1 et le 4.\n\n"
+            "ÉTAT : QUESTION : lequel de ces 5 points tu veux faire maintenant ?")
+
+    def test_a_normal_reply_keeps_its_last_lines(self):
+        self.assertEqual(brain.lines_before(self.FIVE, "Je te conseille le 1 et le 4."), [
+            "Il reste cinq points :", "1. Relancer les courriels", "2. Finir le devis",
+            "3. Revoir le logo", "4. Envoyer la facture", "5. Ranger le dossier",
+            "Je te conseille le 1 et le 4."])
+
+    def test_no_etat_line_no_lines(self):
+        self.assertIsNone(brain.lines_before("Il reste cinq points.\n1. Relancer"))
+        self.assertIsNone(brain.lines_before(None))
+        self.assertIsNone(brain.lines_before("ÉTAT : QUESTION : on y va ?"))
+
+    def test_a_long_reply_keeps_the_last_eight(self):
+        text = "\n".join("- point %d" % i for i in range(1, 15)) + "\n\nÉTAT : QUESTION : lequel ?"
+        got = brain.lines_before(text)
+        self.assertEqual(len(got), brain.BEFORE_LINES)
+        self.assertEqual((got[0], got[-1]), ("• point 7", "• point 14"))
+        huge = "\n".join("x" * 1000 for _ in range(3)) + "\nÉTAT : QUESTION : et alors ?"
+        got = brain.lines_before(huge)
+        self.assertTrue(all(len(ln) <= brain.BEFORE_LINE for ln in got))
+        self.assertLessEqual(sum(map(len, got)), brain.BEFORE_MAX)
+
+    def test_only_the_context_already_kept_adds_nothing(self):
+        self.assertIsNone(brain.lines_before("La page est prête.\n\nÉTAT : QUESTION : je publie ?",
+                                             "La page est prête."))
+
+    def test_code_quotes_secrets_and_paths_do_not_leave(self):
+        key = "ghp_" + "a1B2" * 6
+        text = ("Voici :\n```\nrm -rf build\n```\n> une citation\n| a | b |\n|---|---|\n"
+                "| un | deux |\nLa clé %s est dans D:\\coffre\\cle.txt et /srv/app/.env\n"
+                "Le lien https://github.com/exemple/site/pull/3 reste.\n"
+                "RÉPONDU : Q4 | oui\n\nÉTAT : QUESTION : je continue ?" % key)
+        got = brain.lines_before(text)
+        self.assertEqual(got[:3], ["Voici :", "a · b", "un · deux"])
+        whole = " ".join(got)
+        for gone in (key, "rm -rf", "citation", "coffre", "/srv/app", "RÉPONDU"):
+            self.assertNotIn(gone, whole)
+        self.assertIn("https://github.com/exemple/site/pull/3", whole)
+
+    def test_a_line_with_half_a_secret_or_path_goes_whole(self):
+        key = "/".join(("Xq7", "Lm9+Rt2Pz8", "Kw3Nv5Bc1Yd6Hf0Jg4Ss2Ee9U"))   # made up, built here
+        text = ("Voici :\nLe fichier est dans C:\\Users\\x\\Mon Dossier\\cle.txt\n"
+                "Ou « C:/Program Files/App/reglage.ini »\nLa clé %s marche\n"
+                "Lance `curl -H 'Authorization: Bearer abcdefghijklmnop'` puis regarde\n"
+                "On passe le jeton abcdefghij au serveur\n"
+                "    make deploy\n    - un point\n"
+                "1. Relancer les devis\n\nÉTAT : QUESTION : lequel ?" % key)
+        got = brain.lines_before(text)
+        whole = " ".join(got)
+        for gone in ("Dossier", "Files", "Rt2Pz8", "Bearer", "abcdefghij", "make deploy", "jeton"):
+            self.assertNotIn(gone, whole)
+        self.assertEqual(got, ["Voici :", "Lance … puis regarde", "• un point", "1. Relancer les devis"])
+
+    def test_stored_with_the_question_and_read_by_the_list(self):
+        with brain.connect(self.db) as c:
+            self.ask(c, self.FIVE)
+            brain.agent_question(c, "je publie ?", "Prêt :\n- page A\n- page B\n\n"
+                                 "ÉTAT : QUESTION : je publie ?", "s1", "Essai", None, NAMES)
+            got = {x["num"]: x["before"] for x in brain.items(c, NOW + 10)["questions"]
+                   + brain.items(c, NOW + 10)["autres"]}
+        self.assertEqual(len(got[1]), 7)
+        self.assertEqual(got[2], ["Prêt :", "• page A", "• page B"])
+
+    def test_missing_transcript(self):
+        with mock.patch.object(brain, "DB_PATH", self.db), \
+                mock.patch.object(brain, "config", lambda path=None: {}):
+            brain.on_hook("Stop", "s1", "C:/x/site", os.path.join(self.dir, "absent.jsonl"))
+            brain.on_hook("Stop", "s2", "C:/x/site", None,
+                          "- page A\n- page B\n\nÉTAT : QUESTION : je publie ?")
+            with brain.connect() as c:
+                got = brain.items(c)["autres"]
+        self.assertEqual([x["before"] for x in got], [["• page A", "• page B"]])
+
+    def test_an_older_database_gets_the_column(self):
+        import sqlite3
+        old = sqlite3.connect(self.db)
+        old.execute("CREATE TABLE brain_items (num INTEGER PRIMARY KEY AUTOINCREMENT,"
+                    " kind TEXT NOT NULL, origin TEXT NOT NULL, text TEXT NOT NULL, detail TEXT,"
+                    " session_id TEXT, agent TEXT, cwd TEXT, dept TEXT,"
+                    " refs TEXT NOT NULL DEFAULT '[]', asked INTEGER NOT NULL DEFAULT 1,"
+                    " created REAL NOT NULL, last_asked REAL NOT NULL, due TEXT,"
+                    " state TEXT NOT NULL DEFAULT 'open', remind TEXT, closed REAL,"
+                    " closed_by TEXT, answer TEXT)")
+        old.execute("INSERT INTO brain_items (kind, origin, text, created, last_asked)"
+                    " VALUES ('question', 'manuel', 'et le logo ?', 1, 1)")
+        old.commit()
+        old.close()
+        with brain.connect(self.db) as c:
+            self.assertEqual([x["before"] for x in brain.items(c)["autres"]], [[]])
+            self.ask(c, self.FIVE)
+            self.assertEqual(len(brain.items(c, NOW + 1)["questions"][0]["before"]), 7)
+

@@ -75,7 +75,7 @@ class Brain private constructor(private val app: Context) {
             given(g.num, next?.copy(at = if (next.state == "got") now else next.at))
             if (next?.state != "sent") drop(g.num)
         }
-        val open = looks().mapNotNull { l -> l.open.lastOrNull()?.takeIf { it.startsWith("q:") }?.drop(2)?.toIntOrNull() }
+        val open = looks().mapNotNull { l -> Look.asked(l.open.lastOrNull()) }
         for (num in open.toSet()) {
             if (b.cards.any { it.num == num } || given.any { it.num == num }) continue
             val c = (card(num) as? Reply.Ok)?.let { Card.of(it.data) } ?: continue

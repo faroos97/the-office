@@ -32,6 +32,8 @@ data class Card(
     val twins: Int, val refs: List<Ref>, val seal: String, val send: Send?,
     val closed: Boolean, val answer: String, val dept: String, val created: Long,
     val why: String, val closedAt: Long,
+    /** The last lines of the message that asks, before its ÉTAT line, and when it was asked. */
+    val before: List<String> = emptyList(), val asked: Long = 0,
 ) {
     val question get() = kind == "question"
 
@@ -42,6 +44,14 @@ data class Card(
     val ways get() = if (!question) listOf("fait") else if (yesNo) listOf("oui", "non", "texte") else listOf("texte")
 
     companion object {
+        /** The lines before a question, kept as the server caps them: no trust in what came. */
+        fun lines(a: org.json.JSONArray?): List<String> {
+            val out = (0 until (a?.length() ?: 0)).mapNotNull { i -> a!!.takeUnless { it.isNull(i) }?.optString(i)?.takeIf(String::isNotBlank)?.take(240) }
+                .takeLast(8).toMutableList()
+            while (out.sumOf { it.length } > 1200) out.removeAt(0)
+            return out
+        }
+
         fun of(d: JSONObject) = Card(
             d.optInt("num"), d.text("kind"), d.text("text"), d.text("detail"), d.text("due"),
             d.text("to"), d.text("who"), d.optBoolean("yes_no"),
@@ -50,7 +60,9 @@ data class Card(
             d.text("seal"),
             d.optJSONObject("send")?.let { Send(it.text("state"), it.text("note"), it.text("say"), it.text("to")) },
             d.text("state") == "closed", d.text("answer"), d.text("dept"), d.optDouble("created", 0.0).toLong(),
-            d.text("why"), d.optLong("closed"))
+            d.text("why"), d.optLong("closed"),
+            lines(d.optJSONArray("before")),
+            d.optDouble("asked", 0.0).toLong())
     }
 }
 
@@ -186,11 +198,15 @@ data class Look(val view: String = "moi", val open: List<String> = emptyList(), 
     /** Where the widget is once question [num] is answered: on the brain, still where the answer left
      *  from, under the department it came from; anywhere else, on the tree with that question chosen. */
     fun answered(num: Int): Look =
-        if (view == "ent" && open.lastOrNull() == "q:$num") this else copy(view = "moi", open = emptyList(), q = num)
+        if (view == "ent" && open.lastOrNull().let { it == "q:$num" || it == "qd:$num" }) this else copy(view = "moi", open = emptyList(), q = num)
 
     fun json(): JSONObject = JSONObject().put("view", view).put("open", JSONArray(open)).put("q", q).put("d", d)
 
     companion object {
+        /** The question a page shows, itself or its detail: "q:12" and "qd:12" are 12. */
+        fun asked(open: String?): Int? =
+            open?.takeIf { it.startsWith("q:") || it.startsWith("qd:") }?.substringAfter(':')?.toIntOrNull()
+
         fun of(text: String?): Look = try {
             val d = JSONObject(text ?: "{}")
             Look(if (d.optString("view") == "ent") "ent" else "moi",
