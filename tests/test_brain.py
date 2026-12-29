@@ -675,6 +675,96 @@ class Relays(Base):
             self.assertEqual(self.open(c, NOW + 90), [1])
 
 
+class Replaced(Base):
+    """An agent waits for one thing at a time: its next ÉTAT line replaces the question
+    before. Invented names, a database apart."""
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (("DB_PATH", self.db), ("config", lambda path=None: {})):
+            patch = mock.patch.object(brain, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        with brain.connect() as c:
+            c.execute("CREATE TABLE spawns (session_id TEXT, name TEXT)")
+            c.executemany("INSERT INTO spawns VALUES (?, ?)",
+                          [("s1", "Chef Jardin"), ("s2", "Chef Cuisine")])
+
+    def stop(self, session, text, at):
+        with mock.patch.object(brain.time, "time", lambda: at):
+            brain.on_hook("Stop", session, "C:/x/site", None, text)
+
+    def state(self, num):
+        with brain.connect() as c:
+            r = c.execute("SELECT state, closed_by, answer FROM brain_items WHERE num=?",
+                          (num,)).fetchone()
+            return tuple(r)
+
+    def others(self, now=NOW + 999):
+        with brain.connect() as c:
+            return [x["num"] for x in brain.items(c, now)["autres"]]
+
+    def test_a_new_question_replaces_the_one_before(self):
+        self.stop("s1", "ÉTAT : QUESTION : je garde les boutons ronds ?", NOW)
+        self.stop("s1", "ÉTAT : QUESTION : je mets le menu en haut ?", NOW + 60)
+        self.assertEqual(self.others(), [2])
+        self.assertEqual(self.state(1)[:2], ("closed", "remplacee"))
+        self.assertIn("Q2", self.state(1)[2])
+
+    def test_fini_or_pause_closes_what_was_open(self):
+        self.stop("s1", "ÉTAT : QUESTION : je garde les boutons ronds ?", NOW)
+        self.stop("s1", "C'est fait.\n\nÉTAT : FINI : les boutons sont ronds.", NOW + 60)
+        self.assertEqual(self.others(), [])
+        self.assertIn("FINI", self.state(1)[2])
+        self.stop("s1", "ÉTAT : QUESTION : et la couleur du menu ?", NOW + 120)
+        self.stop("s1", "ÉTAT : PAUSE : attend le Chef Cuisine", NOW + 180)
+        self.assertEqual(self.state(2)[:2], ("closed", "remplacee"))
+
+    def test_the_same_question_again_stays_open(self):
+        for i in range(3):
+            self.stop("s1", "ÉTAT : QUESTION : je garde les boutons ronds ?", NOW + 60 * i)
+        self.assertEqual(self.others(), [1])
+
+    def test_no_etat_line_closes_nothing(self):
+        self.stop("s1", "ÉTAT : QUESTION : je garde les boutons ronds ?", NOW)
+        self.stop("s1", "Je regarde encore le fichier.", NOW + 60)
+        self.assertEqual(self.others(), [1])
+
+    def test_another_agent_and_the_floor_manager_are_left_alone(self):
+        self.stop("s1", "ÉTAT : QUESTION : je garde les boutons ronds ?", NOW)
+        with brain.connect() as c:
+            self.ask(c, "ÉTAT : QUESTION : quelle couleur veux-tu ?", NOW + 30)
+        self.stop("s2", "ÉTAT : FINI : le menu est prêt.", NOW + 60)
+        self.stop("s2", "ÉTAT : QUESTION : je sers le dessert ?", NOW + 90)
+        self.assertEqual(self.others(), [3, 1])
+        with brain.connect() as c:
+            self.assertEqual(self.open(c, NOW + 99), [2])
+
+    def test_reopened_by_hand_stays_open(self):
+        self.stop("s1", "ÉTAT : QUESTION : je garde les boutons ronds ?", NOW)
+        self.stop("s1", "ÉTAT : QUESTION : je mets le menu en haut ?", NOW + 60)
+        with brain.connect() as c:
+            self.assertTrue(brain.reopen(c, 1))
+        self.stop("s1", "ÉTAT : FINI : le menu est en haut.", NOW + 120)
+        self.assertEqual(self.others(), [1])
+        self.assertEqual(self.state(2)[:2], ("closed", "remplacee"))
+
+    def test_older_questions_are_left_for_the_operator(self):
+        with brain.connect() as c:      # noted before this rule: no last line known
+            brain.agent_question(c, "je garde les boutons ronds ?", "", "s1", "Chef Jardin",
+                                 "C:/x/site", NAMES, at=NOW)
+        self.stop("s1", "ÉTAT : QUESTION : je mets le menu en haut ?", NOW + 60)
+        self.stop("s1", "ÉTAT : QUESTION : et le pied de page ?", NOW + 120)
+        self.assertEqual(self.others(), [3, 1])
+        self.assertEqual(self.state(2)[:2], ("closed", "remplacee"))
+
+    def test_replaced_is_not_a_decision(self):
+        self.stop("s1", "ÉTAT : QUESTION : je garde les boutons ronds ?", NOW)
+        self.stop("s1", "ÉTAT : FINI : fait.", NOW + 60)
+        with brain.connect() as c:
+            self.assertEqual(brain.items(c, NOW + 99)["decisions"], [])
+
+
 class Before(Base):
     """The lines of a message just before its ÉTAT line. Invented messages, a database apart."""
     FIVE = ("Il reste cinq points :\n\n1. **Relancer** les courriels\n2. Finir le devis\n"

@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS brain_items (
   due TEXT,                                -- local time, YYYY-MM-DD[ HH:MM]
   state TEXT NOT NULL DEFAULT 'open',      -- open|closed
   remind TEXT,                             -- postponed until this local date
-  closed REAL, closed_by TEXT, answer TEXT, -- closed_by: orchestrateur|clic|pr
+  closed REAL, closed_by TEXT, answer TEXT, -- closed_by: orchestrateur|clic|pr|remplacee|...
   before TEXT                              -- JSON: the lines of the message before its ÉTAT line
 );
 CREATE INDEX IF NOT EXISTS ix_brain_state ON brain_items(state);
@@ -466,7 +466,7 @@ def close(conn, num, by, answer=None, at=None):
 def reopen(conn, num):
     row = conn.execute("SELECT closed_by FROM brain_items WHERE num=? AND state='closed'",
                        (int(num),)).fetchone()
-    if row and row[0] == "relais":     # the operator wants to see it: never hidden again
+    if row and row[0] in ("relais", "remplacee"):     # the operator wants it: never hidden again
         set_meta(conn, SHOWN + str(int(num)), "1")
     return conn.execute("UPDATE brain_items SET state='open', closed=NULL, closed_by=NULL,"
                         " answer=NULL WHERE num=? AND state='closed'",
@@ -691,6 +691,31 @@ def relays(conn, now=None):
     return out
 
 
+LAST = "brain:last:"         # + a session: the number its last ÉTAT line asked
+
+
+def replaced(conn, session_id, keep, said, at=None):
+    """Close the question an agent asked at the end of its turn before, when its new ÉTAT
+    line no longer asks it. An agent waits for one thing at a time (team.md: « the one
+    thing you need from the operator »): its last line says what, or that it needs nothing
+    more (FINI, PAUSE). `keep` is the number of the question it ends on now, None for FINI
+    or PAUSE. Only that one question: older ones it left open, and the floor manager's, are
+    not touched; one reopened by hand stays open. The answer says what replaced it, so a
+    reopening knows why. The numbers closed."""
+    if not session_id or not said:
+        return []
+    prev = get_meta(conn, LAST + session_id)
+    set_meta(conn, LAST + session_id, keep if keep else "")
+    if not prev or int(prev) == keep or get_meta(conn, SHOWN + str(int(prev))):
+        return []
+    why = ("Remplacée par Q%d, la question suivante de l'agent" % keep if keep else
+           "Plus demandée : l'agent a terminé par ÉTAT : %s : %s" % (said[0].upper(), said[1]))
+    row = conn.execute("SELECT num FROM brain_items WHERE num=? AND state='open' AND"
+                       " kind='question' AND origin='agent' AND session_id=?",
+                       (int(prev), session_id)).fetchone()
+    return [row["num"]] if row and close(conn, row["num"], "remplacee", why, at) else []
+
+
 def agent_said(conn, name, at=None):
     """Note that this agent ended a turn."""
     key = name_key(name)
@@ -743,7 +768,8 @@ def items(conn, now=None):
     out["echeances"].sort(key=lambda x: (x["due"] is None, x["due"] or ""))
     out["plus_tard"].sort(key=lambda x: x["remind"])
     out["decisions"] = [dict(r, refs=json.loads(r["refs"])) for r in conn.execute(
-        "SELECT * FROM brain_items WHERE state='closed' AND closed_by IS NOT 'relais'"
+        "SELECT * FROM brain_items WHERE state='closed'"
+        " AND COALESCE(closed_by, '') NOT IN ('relais', 'remplacee')"
         " ORDER BY closed DESC LIMIT 100")]
     return out
 
@@ -910,9 +936,10 @@ def on_hook(event, session_id, cwd, transcript, last_message=None, source=None):
                 row = conn.execute("SELECT name FROM spawns WHERE session_id=?",
                                    (session_id,)).fetchone()
             name = (row and row["name"]) or transcripts.title(transcript)
-            if said and said[0] == "question":
-                agent_question(conn, said[1], text, session_id, name, cwd, names,
-                               ended=True)
+            if said:
+                keep = agent_question(conn, said[1], text, session_id, name, cwd, names,
+                                      ended=True) if said[0] == "question" else None
+                replaced(conn, session_id, keep, said)
             agent_said(conn, name)
         settle_relays(conn)
     return ""
