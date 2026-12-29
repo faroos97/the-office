@@ -321,7 +321,7 @@ class Phone:
                     return clean({"num": num, "kind": x["kind"], "state": "hidden", "why": why,
                                   "to": x.get("to") or "", "at": int(at)})
                 return clean(dict(card(x), state="open", said=x.get("said") or "", at=int(at)))
-        for x in items.get("decisions") or []:
+        for x in (items.get("decisions") or []) + (items.get("a_verifier") or []):
             if x["num"] == num:
                 return clean({"num": num, "kind": x["kind"], "text": x["text"],
                               "state": "closed", "answer": x["answer"],

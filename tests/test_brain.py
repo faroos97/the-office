@@ -722,6 +722,17 @@ class Replaced(Base):
         self.assertEqual(self.state(1)[:2], ("closed", "remplacee"))
         self.assertIn("Q2", self.state(1)[2])
 
+    def test_an_answer_to_the_first_does_not_close_the_second(self):
+        self.stop("s1", "ÉTAT : QUESTION : j'efface les cinq vidéos ?", NOW)
+        self.stop("s1", "ÉTAT : QUESTION : je mets le site en ligne ?", NOW + 60)
+        with brain.connect() as c:
+            brain.close(c, 1, "reponse", "Oui", NOW + 100)
+        self.stop("s1", "ÉTAT : FINI : les cinq vidéos sont effacées.", NOW + 120,
+                  typed=NOW + 100)
+        self.assertEqual(self.others(), [2])
+        self.stop("s1", "ÉTAT : QUESTION : et le pied de page ?", NOW + 180, typed=NOW + 100)
+        self.assertEqual(self.others(), [3, 2])
+
     def test_a_reply_before_the_question_does_not_count(self):
         self.stop("s1", "ÉTAT : QUESTION : je garde les boutons ronds ?", NOW, typed=NOW - 30)
         self.stop("s1", "ÉTAT : QUESTION : je mets le menu en haut ?", NOW + 60, typed=NOW - 30)

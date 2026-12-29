@@ -718,6 +718,11 @@ def replaced(conn, session_id, keep, said, typed=0, at=None):
         return []
     if not (typed and typed > row["last_asked"]):
         return []              # never answered: it stays open, whatever comes next
+    if conn.execute("SELECT 1 FROM brain_items WHERE session_id=? AND num!=? AND"
+                    " kind='question' AND state='closed' AND closed>=? AND"
+                    " COALESCE(closed_by, '') != 'remplacee' LIMIT 1",
+                    (session_id, row["num"], row["last_asked"])).fetchone():
+        return []              # what was written since answered another question of it
     if keep:
         why = "Tu as écrit dans sa fenêtre, puis l'agent a posé Q%d" % keep
     elif said[0] == "fini":
