@@ -691,15 +691,17 @@ def relays(conn, now=None):
     return out
 
 
+VERIFY_SECS = 14 * 86400      # how long a replaced question stays in « À vérifier »
 LAST = "brain:last:"         # + a session: the number its last ÉTAT line asked
 
 
 def replaced(conn, session_id, keep, said, typed=0, at=None):
     """Close the question an agent asked at the end of its turn before, when its new ÉTAT
     line no longer asks it. An agent waits for one thing at a time (team.md: « the one
-    thing you need from the operator »), so another question replaces the one before. A
-    FINI closes it only when the operator wrote in that window since it was asked (`typed`,
-    epoch): another agent may have woken it for something else. A PAUSE never closes it.
+    thing you need from the operator »). Only once the operator wrote in that window since
+    it was asked (`typed`, epoch): then another question, or a FINI, means it was answered.
+    Never answered, it stays open, even when a second question follows: a Chef often asks
+    two real decisions in a row. A PAUSE never closes it.
     `keep` is the number of the question it ends on now, None for FINI or PAUSE. Only that
     one question: older ones it left open, and the floor manager's, are not touched; one
     reopened by hand stays open. The answer says what replaced it. The numbers closed."""
@@ -714,9 +716,11 @@ def replaced(conn, session_id, keep, said, typed=0, at=None):
         set_meta(conn, LAST + session_id, keep)
     if not row or row["num"] == keep or get_meta(conn, SHOWN + str(row["num"])):
         return []
+    if not (typed and typed > row["last_asked"]):
+        return []              # never answered: it stays open, whatever comes next
     if keep:
-        why = "Remplacée par Q%d, la question suivante de l'agent" % keep
-    elif said[0] == "fini" and typed and typed > row["last_asked"]:
+        why = "Tu as écrit dans sa fenêtre, puis l'agent a posé Q%d" % keep
+    elif said[0] == "fini":
         why = "Tu as écrit dans sa fenêtre, puis l'agent a terminé : %s" % said[1]
         set_meta(conn, LAST + session_id, "")
     else:
@@ -757,7 +761,7 @@ def items(conn, now=None):
     order (asked last first, the old ones at the end), the rest by kind."""
     now = now or time.time()
     out = {"questions": [], "autres": [], "blocages": [], "echeances": [], "plus_tard": [],
-           "decisions": []}
+           "decisions": [], "a_verifier": []}
     hidden = relays(conn, now)     # they wait in another agent's window
     for r in conn.execute("SELECT * FROM brain_items WHERE state='open'"
                           " ORDER BY last_asked DESC, num DESC"):
@@ -779,6 +783,9 @@ def items(conn, now=None):
         "SELECT * FROM brain_items WHERE state='closed'"
         " AND COALESCE(closed_by, '') NOT IN ('relais', 'remplacee')"
         " ORDER BY closed DESC LIMIT 100")]
+    out["a_verifier"] = [dict(r, refs=json.loads(r["refs"])) for r in conn.execute(   # one click reopens
+        "SELECT * FROM brain_items WHERE state='closed' AND closed_by='remplacee' AND closed>?"
+        " ORDER BY closed DESC LIMIT 50", (now - VERIFY_SECS,))]
     return out
 
 
