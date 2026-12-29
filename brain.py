@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS brain_items (
   due TEXT,                                -- local time, YYYY-MM-DD[ HH:MM]
   state TEXT NOT NULL DEFAULT 'open',      -- open|closed
   remind TEXT,                             -- postponed until this local date
-  closed REAL, closed_by TEXT, answer TEXT, -- closed_by: orchestrateur|clic|pr
+  closed REAL, closed_by TEXT, answer TEXT, -- closed_by: orchestrateur|clic|pr|remplacee|...
   before TEXT                              -- JSON: the lines of the message before its ÉTAT line
 );
 CREATE INDEX IF NOT EXISTS ix_brain_state ON brain_items(state);
@@ -466,7 +466,7 @@ def close(conn, num, by, answer=None, at=None):
 def reopen(conn, num):
     row = conn.execute("SELECT closed_by FROM brain_items WHERE num=? AND state='closed'",
                        (int(num),)).fetchone()
-    if row and row[0] == "relais":     # the operator wants to see it: never hidden again
+    if row:                    # the operator wants to see it: never hidden or replaced again
         set_meta(conn, SHOWN + str(int(num)), "1")
     return conn.execute("UPDATE brain_items SET state='open', closed=NULL, closed_by=NULL,"
                         " answer=NULL WHERE num=? AND state='closed'",
@@ -691,6 +691,48 @@ def relays(conn, now=None):
     return out
 
 
+VERIFY_SECS = 14 * 86400      # how long a replaced question stays in « À vérifier »
+LAST = "brain:last:"         # + a session: the number its last ÉTAT line asked
+
+
+def replaced(conn, session_id, keep, said, typed=0, at=None):
+    """Close the question an agent asked at the end of its turn before, when its new ÉTAT
+    line no longer asks it. An agent waits for one thing at a time (team.md: « the one
+    thing you need from the operator »). Only once the operator wrote in that window since
+    it was asked (`typed`, epoch): then another question, or a FINI, means it was answered.
+    Never answered, it stays open, even when a second question follows: a Chef often asks
+    two real decisions in a row. A PAUSE never closes it.
+    `keep` is the number of the question it ends on now, None for FINI or PAUSE. Only that
+    one question: older ones it left open, and the floor manager's, are not touched; one
+    reopened by hand stays open. The answer says what replaced it. The numbers closed."""
+    if not session_id or not said:
+        return []
+    prev = get_meta(conn, LAST + session_id)
+    row = prev and conn.execute(
+        "SELECT num, last_asked FROM brain_items WHERE num=? AND state='open' AND"
+        " kind='question' AND origin='agent' AND session_id=?",
+        (int(prev), session_id)).fetchone()
+    if keep:
+        set_meta(conn, LAST + session_id, keep)
+    if not row or row["num"] == keep or get_meta(conn, SHOWN + str(row["num"])):
+        return []
+    if not (typed and typed > row["last_asked"]):
+        return []              # never answered: it stays open, whatever comes next
+    if conn.execute("SELECT 1 FROM brain_items WHERE session_id=? AND num!=? AND"
+                    " kind='question' AND state='closed' AND closed>=? AND"
+                    " COALESCE(closed_by, '') != 'remplacee' LIMIT 1",
+                    (session_id, row["num"], row["last_asked"])).fetchone():
+        return []              # what was written since answered another question of it
+    if keep:
+        why = "Tu as écrit dans sa fenêtre, puis l'agent a posé Q%d" % keep
+    elif said[0] == "fini":
+        why = "Tu as écrit dans sa fenêtre, puis l'agent a terminé : %s" % said[1]
+        set_meta(conn, LAST + session_id, "")
+    else:
+        return []
+    return [row["num"]] if close(conn, row["num"], "remplacee", why, at) else []
+
+
 def agent_said(conn, name, at=None):
     """Note that this agent ended a turn."""
     key = name_key(name)
@@ -724,7 +766,7 @@ def items(conn, now=None):
     order (asked last first, the old ones at the end), the rest by kind."""
     now = now or time.time()
     out = {"questions": [], "autres": [], "blocages": [], "echeances": [], "plus_tard": [],
-           "decisions": []}
+           "decisions": [], "a_verifier": []}
     hidden = relays(conn, now)     # they wait in another agent's window
     for r in conn.execute("SELECT * FROM brain_items WHERE state='open'"
                           " ORDER BY last_asked DESC, num DESC"):
@@ -743,8 +785,12 @@ def items(conn, now=None):
     out["echeances"].sort(key=lambda x: (x["due"] is None, x["due"] or ""))
     out["plus_tard"].sort(key=lambda x: x["remind"])
     out["decisions"] = [dict(r, refs=json.loads(r["refs"])) for r in conn.execute(
-        "SELECT * FROM brain_items WHERE state='closed' AND closed_by IS NOT 'relais'"
+        "SELECT * FROM brain_items WHERE state='closed'"
+        " AND COALESCE(closed_by, '') NOT IN ('relais', 'remplacee')"
         " ORDER BY closed DESC LIMIT 100")]
+    out["a_verifier"] = [dict(r, refs=json.loads(r["refs"])) for r in conn.execute(   # one click reopens
+        "SELECT * FROM brain_items WHERE state='closed' AND closed_by='remplacee' AND closed>?"
+        " ORDER BY closed DESC LIMIT 50", (now - VERIFY_SECS,))]
     return out
 
 
@@ -910,9 +956,11 @@ def on_hook(event, session_id, cwd, transcript, last_message=None, source=None):
                 row = conn.execute("SELECT name FROM spawns WHERE session_id=?",
                                    (session_id,)).fetchone()
             name = (row and row["name"]) or transcripts.title(transcript)
-            if said and said[0] == "question":
-                agent_question(conn, said[1], text, session_id, name, cwd, names,
-                               ended=True)
+            if said:
+                keep = agent_question(conn, said[1], text, session_id, name, cwd, names,
+                                      ended=True) if said[0] == "question" else None
+                replaced(conn, session_id, keep, said, transcripts.typed_at(transcript)
+                         if transcript and os.path.isfile(transcript) else 0)
             agent_said(conn, name)
         settle_relays(conn)
     return ""

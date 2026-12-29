@@ -254,7 +254,7 @@ function monday(){var d=new Date();d.setDate(d.getDate()+((8-d.getDay())%7||7));
 /* ---- les éléments ---- */
 function I(){return D.items;}
 function all(){var i=I();return i.questions.concat(i.blocages,i.echeances);}
-function item(n){return all().concat(I().plus_tard,I().depassees,I().decisions).filter(function(x){return x.num===+n;})[0];}
+function item(n){return all().concat(I().plus_tard,I().depassees,I().decisions,I().a_verifier||[]).filter(function(x){return x.num===+n;})[0];}
 /* Un agent (ou l'orchestrateur) qui attend une réponse sans question dans la liste : une permission, ou pas de ligne ÉTAT. */
 function rK(a){return {key:"l:"+a.sid,t:a.boss?"Orchestrateur":a.title,m:rL(a).m+" "+ago(a.since),s:"?",y:true};}
 function perm(L){return L.some(function(a){return a.status==="permission";});}
@@ -339,7 +339,7 @@ function detail(key){
  if(k==="phone")return phoneView();
  if(k==="list")return lists(v);
  if(k==="q"){x=item(v);if(!x)return "";
-  if(x.state==="closed")return '<p class="meta">Q'+x.num+", déjà réglé le "+day(x.closed)+", rien à faire ici, "+({orchestrateur:"notée par l'orchestrateur",clic:"réglée d'un clic",pr:"constatée sur GitHub",reponse:"réponse reçue dans la conversation",fait:"annoncée comme faite",retire:"retirée de la liste, sans prévenir personne",doublon:"regroupée",relais:"réglée dans la fenêtre de l'agent"}[x.closed_by]||"")+'</p><h3>'+esc(x.text)+'</h3><p>'+(esc(x.answer)||"Fermé sans réponse. Cela ne compte pas comme un oui.")+'</p><div class="acts"><button class="b" data-do="reopen" data-num="'+x.num+'">Rouvrir</button></div>';
+  if(x.state==="closed")return '<p class="meta">Q'+x.num+", déjà réglé le "+day(x.closed)+", rien à faire ici, "+({orchestrateur:"notée par l'orchestrateur",clic:"réglée d'un clic",pr:"constatée sur GitHub",reponse:"réponse reçue dans la conversation",fait:"annoncée comme faite",retire:"retirée de la liste, sans prévenir personne",doublon:"regroupée",relais:"réglée dans la fenêtre de l'agent",remplacee:"remplacée par la ligne ÉTAT suivante de l'agent"}[x.closed_by]||"")+'</p><h3>'+esc(x.text)+'</h3><p>'+(esc(x.answer)||"Fermé sans réponse. Cela ne compte pas comme un oui.")+'</p><div class="acts"><button class="b" data-do="reopen" data-num="'+x.num+'">Rouvrir</button></div>';
   return '<p class="meta">'+KIND[x.kind][0]+" Q"+x.num+", "+esc(itemMeta(x))+(x.asked>1?", posée "+x.asked+" fois":"")+'</p><h3>'+esc(x.text)+'</h3>'+(x.detail?'<p class="how">'+esc(x.detail)+'</p>':x.kind==="blocage"?'<p class="meta">Personne n\'a écrit quoi faire au juste. Demande-le dans la conversation.</p>':"")+
    x.cards.map(function(r,i){return refCard(r,i===0);}).join("")+
    answer(x);}
@@ -419,6 +419,7 @@ function moiBar(){var C=cats(),s=sel.moi,h="";
  ["ques","bloc","ech","pr","ag","dec"].forEach(function(k){var c=C[k],o=isHot(c)||unfold[k];
   h+='<section data-cat="'+k+'"'+(isHot(c)?" data-hot":"")+'><h2>'+(isHot(c)?c.n+" ("+(k==="ques"?sure(c.c,D.board):c.c)+")":'<button data-unfold="'+k+'" aria-expanded="'+!!o+'">'+c.n+" ("+(c.u?"?":c.c)+')</button>')+'</h2>'+(o?c.L.map(function(r){return row(r,"","",s===r.key)+(s===r.key?'<div class="det">'+detail(r.key)+'</div>':"");}).join(""):"")+'</section>';});
  if(I().depassees.length)h+='<section data-cat="gone"><h2><button data-unfold="gone" aria-expanded="'+!!unfold.gone+'">Questions dépassées ('+I().depassees.length+')</button></h2>'+(unfold.gone?I().depassees.map(function(x){var r=rI(x);return row(r,"","",s===r.key)+(s===r.key?'<div class="det">'+detail(r.key)+'</div>':"");}).join(""):"")+'</section>';
+ if((I().a_verifier||[]).length)h+='<section data-cat="verif"><h2><button data-unfold="verif" aria-expanded="'+!!unfold.verif+'">À vérifier, remplacées ('+I().a_verifier.length+')</button></h2>'+(unfold.verif?I().a_verifier.map(function(x){var r=rD(x);return row(r,"","",s===r.key)+(s===r.key?'<div class="det">'+detail(r.key)+'</div>':"");}).join(""):"")+'</section>';
  if(I().plus_tard.length)h+='<section data-cat="later"><h2><button data-unfold="later" aria-expanded="'+!!unfold.later+'">Reportées ('+I().plus_tard.length+')</button></h2>'+(unfold.later?I().plus_tard.map(function(x){var r=rLate(x);return row(r,"","",s===r.key)+(s===r.key?'<div class="det">'+detail(r.key)+'</div>':"");}).join(""):"")+'</section>';
  return notes()+'<div class="scroll"><div class="tree"><svg id="bs" aria-hidden="true"></svg>'+h+(nar()?more():"")+'<div class="foot">'+orch()+'</div></div></div>';}
 function barLines(){var Z=zoom(),inn=$(".bar .tree"),s=$("#bs"),T=inn.getBoundingClientRect(),H=inn.scrollHeight,C=cats(),svg="",L="";
