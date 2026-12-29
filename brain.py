@@ -466,7 +466,7 @@ def close(conn, num, by, answer=None, at=None):
 def reopen(conn, num):
     row = conn.execute("SELECT closed_by FROM brain_items WHERE num=? AND state='closed'",
                        (int(num),)).fetchone()
-    if row and row[0] in ("relais", "remplacee"):     # the operator wants it: never hidden again
+    if row:                    # the operator wants to see it: never hidden or replaced again
         set_meta(conn, SHOWN + str(int(num)), "1")
     return conn.execute("UPDATE brain_items SET state='open', closed=NULL, closed_by=NULL,"
                         " answer=NULL WHERE num=? AND state='closed'",
@@ -694,26 +694,34 @@ def relays(conn, now=None):
 LAST = "brain:last:"         # + a session: the number its last ÉTAT line asked
 
 
-def replaced(conn, session_id, keep, said, at=None):
+def replaced(conn, session_id, keep, said, typed=0, at=None):
     """Close the question an agent asked at the end of its turn before, when its new ÉTAT
     line no longer asks it. An agent waits for one thing at a time (team.md: « the one
-    thing you need from the operator »): its last line says what, or that it needs nothing
-    more (FINI, PAUSE). `keep` is the number of the question it ends on now, None for FINI
-    or PAUSE. Only that one question: older ones it left open, and the floor manager's, are
-    not touched; one reopened by hand stays open. The answer says what replaced it, so a
-    reopening knows why. The numbers closed."""
+    thing you need from the operator »), so another question replaces the one before. A
+    FINI closes it only when the operator wrote in that window since it was asked (`typed`,
+    epoch): another agent may have woken it for something else. A PAUSE never closes it.
+    `keep` is the number of the question it ends on now, None for FINI or PAUSE. Only that
+    one question: older ones it left open, and the floor manager's, are not touched; one
+    reopened by hand stays open. The answer says what replaced it. The numbers closed."""
     if not session_id or not said:
         return []
     prev = get_meta(conn, LAST + session_id)
-    set_meta(conn, LAST + session_id, keep if keep else "")
-    if not prev or int(prev) == keep or get_meta(conn, SHOWN + str(int(prev))):
+    row = prev and conn.execute(
+        "SELECT num, last_asked FROM brain_items WHERE num=? AND state='open' AND"
+        " kind='question' AND origin='agent' AND session_id=?",
+        (int(prev), session_id)).fetchone()
+    if keep:
+        set_meta(conn, LAST + session_id, keep)
+    if not row or row["num"] == keep or get_meta(conn, SHOWN + str(row["num"])):
         return []
-    why = ("Remplacée par Q%d, la question suivante de l'agent" % keep if keep else
-           "Plus demandée : l'agent a terminé par ÉTAT : %s : %s" % (said[0].upper(), said[1]))
-    row = conn.execute("SELECT num FROM brain_items WHERE num=? AND state='open' AND"
-                       " kind='question' AND origin='agent' AND session_id=?",
-                       (int(prev), session_id)).fetchone()
-    return [row["num"]] if row and close(conn, row["num"], "remplacee", why, at) else []
+    if keep:
+        why = "Remplacée par Q%d, la question suivante de l'agent" % keep
+    elif said[0] == "fini" and typed and typed > row["last_asked"]:
+        why = "Tu as écrit dans sa fenêtre, puis l'agent a terminé : %s" % said[1]
+        set_meta(conn, LAST + session_id, "")
+    else:
+        return []
+    return [row["num"]] if close(conn, row["num"], "remplacee", why, at) else []
 
 
 def agent_said(conn, name, at=None):
@@ -939,7 +947,8 @@ def on_hook(event, session_id, cwd, transcript, last_message=None, source=None):
             if said:
                 keep = agent_question(conn, said[1], text, session_id, name, cwd, names,
                                       ended=True) if said[0] == "question" else None
-                replaced(conn, session_id, keep, said)
+                replaced(conn, session_id, keep, said, transcripts.typed_at(transcript)
+                         if transcript and os.path.isfile(transcript) else 0)
             agent_said(conn, name)
         settle_relays(conn)
     return ""

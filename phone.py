@@ -71,7 +71,8 @@ _CLOSED = {"orchestrateur": "L'Orchestrateur a noté que c'est réglé.",
            "pr": "GitHub a donné la réponse.",
            "doublon": "Elle posait la même question qu'une autre.",
            "reponse": "Ta réponse a été reçue.", "fait": "C'est noté comme fait.",
-           "relais": "Elle a été réglée dans la fenêtre de l'agent."}
+           "relais": "Elle a été réglée dans la fenêtre de l'agent.",
+           "remplacee": "L'agent a posé une autre question, ou il a terminé après ta réponse."}
 
 
 def _hash(text):

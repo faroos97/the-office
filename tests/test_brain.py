@@ -711,14 +711,37 @@ class Replaced(Base):
         self.assertEqual(self.state(1)[:2], ("closed", "remplacee"))
         self.assertIn("Q2", self.state(1)[2])
 
-    def test_fini_or_pause_closes_what_was_open(self):
+    def test_fini_closes_only_after_the_operator_wrote(self):
         self.stop("s1", "ÉTAT : QUESTION : je garde les boutons ronds ?", NOW)
-        self.stop("s1", "C'est fait.\n\nÉTAT : FINI : les boutons sont ronds.", NOW + 60)
+        with mock.patch.object(brain.transcripts, "typed_at", lambda path: 0), \
+                mock.patch.object(brain.os.path, "isfile", lambda path: True):
+            with mock.patch.object(brain.time, "time", lambda: NOW + 60):
+                brain.on_hook("Stop", "s1", "C:/x/site", "t.jsonl", "ÉTAT : FINI : autre chose.")
+        self.assertEqual(self.others(), [1])          # woken by someone else: still asked
+        with mock.patch.object(brain.transcripts, "typed_at", lambda path: NOW + 90), \
+                mock.patch.object(brain.os.path, "isfile", lambda path: True):
+            with mock.patch.object(brain.time, "time", lambda: NOW + 120):
+                brain.on_hook("Stop", "s1", "C:/x/site", "t.jsonl",
+                              "C'est fait.\n\nÉTAT : FINI : les boutons sont ronds.")
         self.assertEqual(self.others(), [])
-        self.assertIn("FINI", self.state(1)[2])
+        self.assertEqual(self.state(1)[:2], ("closed", "remplacee"))
+        self.assertIn("les boutons sont ronds", self.state(1)[2])
+
+    def test_pause_never_closes(self):
+        self.stop("s1", "ÉTAT : QUESTION : je supprime les 40 anciens produits ?", NOW)
+        self.stop("s1", "ÉTAT : PAUSE : attend ta réponse sur la suppression", NOW + 60)
+        self.stop("s1", "ÉTAT : PAUSE : attend le Chef Cuisine", NOW + 90)
+        self.assertEqual(self.others(), [1])
         self.stop("s1", "ÉTAT : QUESTION : et la couleur du menu ?", NOW + 120)
-        self.stop("s1", "ÉTAT : PAUSE : attend le Chef Cuisine", NOW + 180)
-        self.assertEqual(self.state(2)[:2], ("closed", "remplacee"))
+        self.assertEqual(self.state(1)[:2], ("closed", "remplacee"))
+
+    def test_reopened_after_a_click_stays_open(self):
+        self.stop("s1", "ÉTAT : QUESTION : je garde les boutons ronds ?", NOW)
+        with brain.connect() as c:
+            brain.close(c, 1, "clic", None, NOW + 30)
+            self.assertTrue(brain.reopen(c, 1))
+        self.stop("s1", "ÉTAT : QUESTION : je mets le menu en haut ?", NOW + 60)
+        self.assertEqual(self.others(), [2, 1])
 
     def test_the_same_question_again_stays_open(self):
         for i in range(3):
@@ -745,8 +768,8 @@ class Replaced(Base):
         self.stop("s1", "ÉTAT : QUESTION : je mets le menu en haut ?", NOW + 60)
         with brain.connect() as c:
             self.assertTrue(brain.reopen(c, 1))
-        self.stop("s1", "ÉTAT : FINI : le menu est en haut.", NOW + 120)
-        self.assertEqual(self.others(), [1])
+        self.stop("s1", "ÉTAT : QUESTION : et le pied de page ?", NOW + 120)
+        self.assertEqual(self.others(), [3, 1])
         self.assertEqual(self.state(2)[:2], ("closed", "remplacee"))
 
     def test_older_questions_are_left_for_the_operator(self):
@@ -760,7 +783,7 @@ class Replaced(Base):
 
     def test_replaced_is_not_a_decision(self):
         self.stop("s1", "ÉTAT : QUESTION : je garde les boutons ronds ?", NOW)
-        self.stop("s1", "ÉTAT : FINI : fait.", NOW + 60)
+        self.stop("s1", "ÉTAT : QUESTION : et le menu ?", NOW + 60)
         with brain.connect() as c:
             self.assertEqual(brain.items(c, NOW + 99)["decisions"], [])
 
